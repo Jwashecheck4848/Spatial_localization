@@ -26,10 +26,15 @@ DATA_ROOT = EXP_DIR.parent
 RESULTS = EXP_DIR / "results"
 FIGURES = EXP_DIR / "figures"
 RELIABLE_SNR_DB = 6.0       # below this a trial's DOA is untrustworthy
-# A coarse high-frequency gate to drop the 6 kHz tone (kr~4.5, far past the order-1 ceiling). It is
-# NOT the order-1 validity limit itself -- that is kr~1.1 (~1.1 kHz), enforced by the analysis band
-# in doa.py. No analysed tone lies between 1.2 and 6 kHz, so the exact cap value is immaterial here.
+# A coarse high-frequency gate (strict <): drops the 5 and 6 kHz tones. It is NOT the order-1
+# validity limit itself -- that is kr~1.1 (~1.1 kHz), enforced by the analysis band in doa.py.
+# The rings recordings' 4000 Hz tone (kr~3.6) passes this gate ON PURPOSE so it can be compared
+# mono vs VBAP, but it is just as far outside the first-order model as the 5 kHz tone: read its
+# numbers as aliasing behaviour, not accuracy. Set this to 2000 to drop it from all statistics.
 MAX_RELIABLE_HZ = 5000.0
+# Logged truth vs SourcePositionXYZ: trials whose two directions differ by more than this are
+# scored against both, so the summary shows which one the measured directions follow.
+TRUTH_XYZ_DISAGREE_DEG = 2.0
 
 
 def is_broadband(stim_type: str) -> bool:
@@ -207,7 +212,13 @@ def run(force: bool = False, figures: bool = True, data_root: Path = DATA_ROOT,
         exclude: str | list[str] | None = None,
         duplicates: str = "latest",
         alignment_overrides: dict | None = None,
-        accept_alignment: list | None = None) -> dict:
+        accept_alignment: list | None = None,
+        truth_from: str = "logged") -> dict:
+    """`truth_from`: 'logged' (default) scores against SourcePositionAzimuth/Elevation; 'xyz'
+    against the direction of SourcePositionXYZ. The two agree everywhere except the outer
+    VBAP180 sessions; `summary['truth_xyz_check']` reports which one the audio follows."""
+    if truth_from not in ("logged", "xyz"):
+        raise ValueError(f"truth_from must be 'logged' or 'xyz', not {truth_from!r}")
     data_root = Path(data_root); results_dir = Path(results_dir); figures_dir = Path(figures_dir)
     results_dir.mkdir(parents=True, exist_ok=True); figures_dir.mkdir(parents=True, exist_ok=True)
     folders = discover_sessions(data_root, only=only, exclude=exclude, duplicates=duplicates)
@@ -280,8 +291,27 @@ def run(force: bool = False, figures: bool = True, data_root: Path = DATA_ROOT,
         rows = pipeline.estimate_doa(folder, canonical, results_dir, force=force,
                                      exclude_capsules=exclude_map[meta["folder"]])
         gt = meta["ground_truth"]
+        xyz = None
+        try:                                   # second truth source, from SourcePositionXYZ
+            lg = unity.parse_clip_log(folder, verbose=False)
+            if len(lg["xyz_az"]) == len(rows):
+                xyz = lg
+        except (FileNotFoundError, ValueError, KeyError):
+            pass                               # legacy session: no clip log
+        if truth_from == "xyz" and xyz is None:
+            raise SystemExit(f"{meta['folder']}: truth_from='xyz' but its clip log has no "
+                             "usable SourcePositionXYZ")
         for t in rows:
             t["folder"] = meta["folder"]
+            if (xyz is not None and np.isfinite(xyz["xyz_az"][int(t["trial"])])
+                    and str(t.get("trial_truth_az", "")) != ""):
+                i = int(t["trial"])
+                t["truth_az_xyz"] = round(float(xyz["xyz_az"][i]), 2)
+                t["truth_el_xyz"] = round(float(xyz["xyz_el"][i]), 2)
+                t["_truth_logged"] = (float(t["trial_truth_az"]), float(t["trial_truth_el"]))
+                if truth_from == "xyz":
+                    t["trial_truth_az"], t["trial_truth_el"] = t["truth_az_xyz"], t["truth_el_xyz"]
+                    t["trial_truth_r"] = round(float(xyz["xyz_r"][i]), 3)
             if str(t.get("trial_truth_az", "")) != "":
                 t["truth_az"] = float(t["trial_truth_az"])
                 t["truth_el"] = float(t["trial_truth_el"])
@@ -314,12 +344,19 @@ def run(force: bool = False, figures: bool = True, data_root: Path = DATA_ROOT,
                 return sel
         return [t for t in rows if is_broadband(t["stim_type"]) and t["reliable"]]
     positions = []
+    bb_positions = []       # broadband-only per-position directions (mount consistency check)
     day_of = {}
     for meta, rows in by_folder.values():
         per_pos: dict[str, list] = {}
         for t in rows:
             per_pos.setdefault(t["position"], []).append(t)
         for pid, prows in sorted(per_pos.items()):
+            wb = [t for t in prows if is_broadband(t["stim_type"]) and t["reliable"]]
+            if len(wb) >= 3:
+                bb_positions.append({"id": pid, "truth_az": float(prows[0]["truth_az"]),
+                                     "truth_el": float(prows[0]["truth_el"]),
+                                     "meas_az": _circmedian([float(t["doa_az"]) for t in wb]),
+                                     "meas_el": float(np.median([float(t["doa_el"]) for t in wb]))})
             bb = _cal_trials(prows)
             if not bb and (external_calibration is not None or external_calibration_per_rig is not None):
                 # External mode performs no outlier rejection (_external_fit treats every
@@ -383,6 +420,11 @@ def run(force: bool = False, figures: bool = True, data_root: Path = DATA_ROOT,
         t["in_calibration"] = t["position"] in inlier_ids
         t["miss_raw"] = round(float(calibrate.miss_deg(az, el, t["truth_az"], t["truth_el"])), 2)
         t["miss_corrected"] = round(float(calibrate.miss_deg(az_c, el_c, t["truth_az"], t["truth_el"])), 2)
+        if "truth_az_xyz" in t:
+            t["miss_corrected_xyz"] = round(float(calibrate.miss_deg(
+                az_c, el_c, t["truth_az_xyz"], t["truth_el_xyz"])), 2)
+            t["_miss_corrected_logged"] = round(float(calibrate.miss_deg(
+                az_c, el_c, *t["_truth_logged"])), 2)
 
     _prune_stale_artifacts({m["tag"] for m in metas}, results_dir, figures_dir)
     _write_master_csv(results_dir / "all_trials.csv", combined)
@@ -409,6 +451,21 @@ def run(force: bool = False, figures: bool = True, data_root: Path = DATA_ROOT,
         summary["per_rig_mounts"] = summary["per_session_mounts"]
         summary["calibration_note"] = ("mount fit and applied per rig/session; global "
                                         "mount in 'mounting' is diagnostic only")
+    summary["truth_from"] = truth_from
+    summary["truth_xyz_check"] = truth_xyz_check(combined)
+    for f, c in summary["truth_xyz_check"].items():
+        print(f"  [TRUTH CHECK] {f}: {c['n_trials_disagree']} trial(s) where SourcePositionXYZ and "
+              f"the logged angles differ by ~{c['median_disagreement_deg']} deg. Median corrected "
+              f"miss vs logged angles {c['median_miss_vs_logged']} deg, vs XYZ "
+              f"{c['median_miss_vs_xyz']} deg -> {c['verdict']}")
+    if external_calibration is not None:
+        summary["mount_consistency_check"] = mount_consistency_check(cal, bb_positions)
+        mc = summary["mount_consistency_check"]
+        if mc.get("angle_between_mounts_deg") is not None:
+            print(f"  [mount check] a mount fitted on this condition's own broadband positions "
+                  f"differs from the applied one by {mc['angle_between_mounts_deg']} deg "
+                  f"(median miss {mc['median_resid_applied_deg']} deg applied vs "
+                  f"{mc['median_resid_self_fit_deg']} deg self-fit, {mc['n_positions']} positions)")
     summary["alignment_qc"] = {m["folder"]: m.get("alignment_qc") for m in metas if m.get("alignment_qc")}
     summary["alignment_excluded_sessions"] = unaligned
     summary["label_shift_audit"] = label_shift_audit(combined)
@@ -445,6 +502,76 @@ def run(force: bool = False, figures: bool = True, data_root: Path = DATA_ROOT,
 
     print_report(summary)
     return summary
+
+
+def truth_xyz_check(combined: list[dict]) -> dict:
+    """Per session: where SourcePositionXYZ and SourcePositionAzimuth/Elevation point in
+    different directions, which one do the measured (mount-corrected) directions agree with?
+
+    Only sessions with disagreeing trials are listed (in the rings data: the outer VBAP180
+    sessions, whose XYZ is rotated 180 deg about the vertical for every position but the
+    first). Uses reliable trials only."""
+    out = {}
+    by_folder: dict[str, list] = {}
+    for r in combined:
+        if "truth_az_xyz" in r:
+            by_folder.setdefault(r["folder"], []).append(r)
+    for folder, rows in by_folder.items():
+        sep = calibrate.miss_deg([r["_truth_logged"][0] for r in rows],
+                                 [r["_truth_logged"][1] for r in rows],
+                                 [float(r["truth_az_xyz"]) for r in rows],
+                                 [float(r["truth_el_xyz"]) for r in rows])
+        dis = [r for r, s in zip(rows, sep) if s > TRUTH_XYZ_DISAGREE_DEG]
+        if not dis:
+            continue
+        rel = [r for r in dis if r["reliable"]]
+        m_log = round(float(np.median([r["_miss_corrected_logged"] for r in rel])), 1) if rel else None
+        m_xyz = round(float(np.median([float(r["miss_corrected_xyz"]) for r in rel])), 1) if rel else None
+        if m_log is None:
+            verdict = "no reliable trials to decide"
+        elif m_log <= m_xyz:
+            verdict = ("the audio follows the LOGGED angles" if m_xyz - m_log > 10 else
+                       "inconclusive (both truths fit about equally)")
+        else:
+            verdict = ("the audio follows SourcePositionXYZ -- set \"truth_from\": \"xyz\" for this "
+                       "condition" if m_log - m_xyz > 10 else
+                       "inconclusive (both truths fit about equally)")
+        out[folder] = {"n_trials": len(rows), "n_trials_disagree": len(dis),
+                       "n_reliable_disagree": len(rel),
+                       "median_disagreement_deg": round(float(np.median(sep[sep > TRUTH_XYZ_DISAGREE_DEG])), 1),
+                       "median_miss_vs_logged": m_log, "median_miss_vs_xyz": m_xyz,
+                       "verdict": verdict}
+    return out
+
+
+def mount_consistency_check(applied: dict, positions: list[dict]) -> dict:
+    """For a condition scored with a BORROWED mount: fit a rigid rotation on this condition's
+    own broadband positions and report how far it is from the applied mount (median angle over
+    a uniform grid of directions). For physical speakers this measures whether the Zylia moved
+    between the mount-source recording and this one (a few degrees or less = it did not). For
+    VBAP the self-fit also absorbs any systematic rendering rotation, so read it as an upper
+    bound. Diagnostic only: nothing is re-scored."""
+    els = {round(p["truth_el"]) for p in positions}
+    if len(positions) < 6 or len(els) < 2:
+        return {"n_positions": len(positions), "angle_between_mounts_deg": None,
+                "note": "too few broadband positions (or one elevation) for a rotation fit"}
+    fit = calibrate.select_mount_fit(positions, "rotation", tol_deg=30.0)
+    own = fit["calibration"]
+    n = 400                                   # Fibonacci sphere in the microphone frame
+    k = np.arange(n) + 0.5
+    el_g = np.degrees(np.arcsin(1 - 2 * k / n)); az_g = (np.degrees(np.pi * (1 + 5 ** 0.5) * k) % 360)
+    a1, e1 = calibrate.apply_mounting(applied, az_g, el_g)
+    a2, e2 = calibrate.apply_mounting(own, az_g, el_g)
+    ang = calibrate.miss_deg(a1, e1, a2, e2)
+    ta = np.array([p["truth_az"] for p in positions]); te = np.array([p["truth_el"] for p in positions])
+    ma = np.array([p["meas_az"] for p in positions]); me = np.array([p["meas_el"] for p in positions])
+    r_app = calibrate.miss_deg(*calibrate.apply_mounting(applied, ma, me), ta, te)
+    r_own = calibrate.miss_deg(*calibrate.apply_mounting(own, ma, me), ta, te)
+    return {"n_positions": len(positions),
+            "angle_between_mounts_deg": round(float(np.median(ang)), 2),
+            "self_fit_mount": calibrate.describe_mounting(own),
+            "median_resid_applied_deg": round(float(np.median(r_app)), 2),
+            "median_resid_self_fit_deg": round(float(np.median(r_own)), 2)}
 
 
 def label_shift_audit(combined: list[dict], max_shift: int = 3) -> dict:
@@ -701,7 +828,8 @@ def _write_master_csv(path: Path, rows: list[dict]) -> None:
     cols = ["folder", "position", "trial", "block", "stim_index", "stim_type", "stim_label",
             "stim_hz", "truth_az", "truth_el", "radius_m", "onset_s", "win_start_s", "win_end_s",
             "inband_snr_db", "reliable", "in_calibration",
-            "doa_az", "doa_el", "doa_az_cal", "doa_el_cal", "miss_raw", "miss_corrected"]
+            "doa_az", "doa_el", "doa_az_cal", "doa_el_cal", "miss_raw", "miss_corrected",
+            "truth_az_xyz", "truth_el_xyz", "miss_corrected_xyz"]
     with open(path, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
         w.writeheader(); w.writerows(rows)
@@ -738,6 +866,8 @@ def load_condition(name: str, conditions_file: Path | str = "conditions.json") -
         kwargs["alignment_overrides"] = c["alignment_shift_override"]
     if c.get("accept_alignment"):
         kwargs["accept_alignment"] = c["accept_alignment"]
+    if c.get("truth_from"):
+        kwargs["truth_from"] = c["truth_from"]
     if c.get("exclude"):
         kwargs["exclude"] = c["exclude"]
     if c.get("stim_json"):

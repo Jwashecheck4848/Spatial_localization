@@ -1,10 +1,11 @@
-"""Trial-alignment checks for the clip-log (2026-09/10) recordings.
+"""Trial-alignment checks for the clip-log recordings (2026-09/10 setups, 2026-11 rings).
 
 1) After a run -- print the alignment QC + label-shift audit of every enabled condition:
 
        python check_alignment.py
 
-   Healthy session: n_on_sound close to n_trials (180), ambiguous False, audit_suspect
+   Healthy session: n_on_sound close to n_trials (rings: 120 per ring session, 240 per outer
+   session; phonemes the same), ambiguous False, audit_suspect
    False, not EXCLUDED. Sessions whose alignment stays ambiguous after the DOA check are
    EXCLUDED from statistics: open their *_onsets.png, then either list them under
    "accept_alignment" or give "alignment_shift_override": {"<folder substring>": k} for that
@@ -38,7 +39,8 @@ def report_current(conditions_file: str = "conditions.json") -> None:
     for name, c in reg["conditions"].items():
         if not c.get("enabled", True):
             continue
-        summ = ra.load_condition(name, conditions_file)["results_dir"] / "summary.json"
+        rd = Path(c["results_dir"])
+        summ = (rd if rd.is_absolute() else EXP_DIR / rd) / "summary.json"
         if not summ.exists():
             print(f"{name:22s} (not run yet)")
             continue
@@ -55,6 +57,13 @@ def report_current(conditions_file: str = "conditions.json") -> None:
             print(f"{name:22s} {sess[:58]:58s} {q.get('n_on_sound'):>4}/{q.get('n_trials'):<4} "
                   f"{str(q.get('ambiguous'))[0]:>5s} {fix_s:>7s} "
                   f"{str(a.get('suspect'))[0]:>6s}{flag}")
+        for sess, t in (s.get("truth_xyz_check") or {}).items():
+            print(f"{'':22s} truth check {sess[:46]:46s} logged {t['median_miss_vs_logged']} deg "
+                  f"vs XYZ {t['median_miss_vs_xyz']} deg -> {t['verdict']}")
+        mc = s.get("mount_consistency_check") or {}
+        if mc.get("angle_between_mounts_deg") is not None:
+            print(f"{'':22s} mount check: own-data mount differs from the applied one by "
+                  f"{mc['angle_between_mounts_deg']} deg ({mc['n_positions']} positions)")
 
 
 def audit_old(results_root: Path, data_root: Path) -> None:
@@ -82,7 +91,8 @@ def audit_old(results_root: Path, data_root: Path) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--audit-old", default=None, help="results folder of an old (first/second pass) run")
-    ap.add_argument("--data-root", default=r"Z:\JordanWashecheck\Objective Localization")
+    ap.add_argument("--data-root",
+                    default=r"Z:\JordanWashecheck\Audio_Localization_Jordan\Objective_localization_rings")
     ap.add_argument("--conditions-file", default="conditions.json")
     a = ap.parse_args()
     if a.audit_old:

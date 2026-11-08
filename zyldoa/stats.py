@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import numpy as np
 
-STIM_ORDER = ["pink noise", "applause", "phone ringing", "250 Hz tone", "1000 Hz tone",
-              "6000 Hz tone", "male speech", "female speech"]
+STIM_ORDER = ["pink noise", "applause", "phone ringing", "phonemes", "250 Hz tone", "1000 Hz tone",
+              "4000 Hz tone", "5000 Hz tone", "6000 Hz tone", "male speech", "female speech"]
 NOISE_LIKE = ["pink noise", "applause"]
 CAL_REF = "pink noise"
 

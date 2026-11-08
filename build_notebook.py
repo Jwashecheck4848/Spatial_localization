@@ -25,27 +25,28 @@ def code(text):
 md(r"""
 # CAVE speaker-array validation — unified Zylia pipeline
 
-> **Branch `newdata-fix`** -- analyses the 2026-09/10 clip-log recordings (curtains closed,
-> Setup1 + Setup2 pooled, no Outer speakers). What was wrong with the first/second pass and what
-> changed: `NEWDATA_FIX.md`. The condition table below describes the July study; the conditions
-> actually run here are the six in `conditions.json` (pink noise / phonemes / five 200 ms sounds,
-> each physical and VBAP).
+> **Branch `rings-analysis`** -- analyses `Objective_localization_rings` (2026-11): rings of
+> speakers at el −20, 0 and +20 (12 azimuths each, 30° apart) and the 24 **outer** speakers that
+> render the VBAP phantoms. Output: `Audio_Localization_Jordan\Objective_localization_rings_output`.
+> What changed from `newdata-fix` and what to check: `RINGS_ANALYSIS.md`.
 
 One notebook, every condition. The **Zylia ZM-1** measures direction-of-arrival (rigid-sphere
-first-order Ambisonic active intensity) for each recorded condition:
+first-order Ambisonic active intensity) for each recorded session. Conditions
+(`conditions.json`), each physical (mono) and VBAP:
 
-| condition | data | render | room |
+| group | conditions | sessions pooled | positions |
 |---|---|---|---|
-| `gt_cave` | real speaker moved over 24 az × 3 el | physical | CAVE |
-| `gt_anechoic` | real speaker, 12 az × 3 el | physical | anechoic chamber |
-| `vbap` | packed sessions, 24 phantom az × 3 el | Optimized VBAP | CAVE |
-| `vbap_gtmount` | same data, ground-truth mount applied | Optimized VBAP | CAVE |
-| `atmos`, `ambi` | *(enable in `conditions.json` when recorded)* | Dolby Atmos / Ambisonics | CAVE |
+| **inner** (rings) | `pn_ring_*`, `fphon_ring_*`, `newstim_ring_*` | the el −20, 0 and +20 sessions of each sound | 12 az × 3 el |
+| **outer** | `pn_outer_*`, `fphon_outer_*`, `newstim_outer_*` | one outer session per sound (`*_outer_mono` / `*VBAP180`) | 24 outer-speaker directions |
 
-Stimulus identity comes from the **authoritative `stimuli.json`** (Unity playlist), never from
-audio inference; the mic mount is calibrated on **pink noise** only. Re-taken sessions
-(`,R`-flagged) supersede their originals via the `duplicates: latest` policy. Everything is
-cached — **Run All** after dropping in new data, or flip `FORCE` to recompute from the WAVs.
+`pn` = pink noise, `fphon` = female phonemes, `newstim` = 250/1000/4000 Hz tones, phone ringing
+and applause (each reported separately). Inner and outer are never pooled. One Zylia mount is
+fitted on the physical ring pink noise (`pn_ring_mono`) and applied to every other condition, so
+VBAP error is rendering error.
+
+Stimulus identity comes from the clip log and `stimuli.json`, never from audio inference.
+Everything is cached — **Run All** again after an interruption, or flip `FORCE` to recompute
+from the WAVs.
 """)
 
 md("## 0. Setup + CONFIG")
@@ -65,7 +66,8 @@ FORCE              = False                 # master switch: recompute everything
 SHOW_FIGURES       = True
 ONLY               = None                  # substring filter for smoke tests (e.g. "Subject_30,25")
 ra.RELIABLE_SNR_DB = 6.0                   # min in-band SNR (dB) for a trial's DOA to count
-ra.MAX_RELIABLE_HZ = 5000.0                # exclude tones above the array's usable band (Hz)
+ra.MAX_RELIABLE_HZ = 5000.0                # tones at/above this are excluded (Hz). 4000 Hz passes;
+                                           # set 2000 to drop it (kr~3.6: aliasing, not accuracy)
 
 registry = json.loads((EXP_DIR / "conditions.json").read_text())
 CONDITIONS_TO_RUN = [name for name, c in registry["conditions"].items() if c.get("enabled", True)]
@@ -93,13 +95,12 @@ md(r"""
 Every number downstream comes from one estimator (`zyldoa/doa.py`; full derivation in
 `METHODS_zylia_doa.md`). Per trial:
 
-1. **Isolate the trial** (`onsets.py`). The Unity clock and the audio clock drift, so a
-   robust envelope-burst detector plus a per-block Theil–Sen clock fit places each trial's
-   onset in the recording; the analysis window is a fixed 0.10–0.40 s after onset for tones,
-   pink noise, and applause, and a stimulus-adaptive early window (the earliest 0.40 s span
-   clearing the SNR gate) for speech and the telephone ring, whose energy arrives in bursts.
-   Trials whose windows leave the recording (a take stopped early) are flagged `truncated`
-   and excluded.
+1. **Isolate the trial** (`onsets.align_schedule`). One global clock fit (scale + offset)
+   maps the clip log's ClipStart times onto the recording, checked against the energy
+   envelope and, where energy alone is ambiguous, against the DOAs themselves (a one-trial
+   shift puts a trial from the neighbouring speaker into each position). The analysis window
+   is each trial's own logged clip: 20 ms after ClipStart to 20 ms before ClipEnd. Trials
+   whose windows leave the recording are flagged `truncated` and excluded.
 2. **STFT** the 19 capsule signals (2048-sample frames, 50% overlap).
 3. **Encode to first-order ambisonics.** Project the 19 pressures onto real spherical
    harmonics (ACN/N3D) to get $[W, X, Y, Z](f)$ — an omni channel plus three orthogonal
@@ -114,8 +115,9 @@ Every number downstream comes from one estimator (`zyldoa/doa.py`; full derivati
    $\mathrm{atan2}(I_y, I_x)$, elevation = $\arcsin(I_z/\lVert\mathbf{I}\rVert)$.
 6. **Band choice is physics, not preference.** First-order encoding is valid up to
    $kr \approx 1$ (≈1.1 kHz for this array). Broadband sounds use 400–1200 Hz; tones use
-   ±1/6 octave around their frequency; the 6 kHz tone ($kr \approx 4.5$) is excluded a
-   priori. Trials with in-band SNR < 6 dB are dropped (`reliable = False`).
+   ±1/6 octave around their frequency. The 4000 Hz tone ($kr \approx 3.6$) is far past the
+   first-order limit: it is reported for the mono vs VBAP comparison, but its miss reflects
+   spatial aliasing, not localization accuracy (`MAX_RELIABLE_HZ` drops it if set to 2000). Trials with in-band SNR < 6 dB are dropped (`reliable = False`).
 7. **Mount calibration → miss.** The Zylia's orientation in the room is fit *per condition
    from pink-noise trials only* — either a constant azimuth offset + handedness, or a full
    rigid rotation (Procrustes), chosen automatically (`mount_model: auto`). Positions
@@ -148,9 +150,10 @@ against the intensity estimator on sampled trials.
 md(r"""
 ## 1. Run all conditions
 
-Each condition runs through the same engine into its own `results/<name>/` + `figures/<name>/`.
-Externally-calibrated conditions (e.g. `vbap_gtmount`) automatically run after their mount
-source. First full pass streams ~150 GB off the share (hours); re-runs are instant.
+Each condition runs through the same engine into its own `results\<name>\` + `figures\<name>\`
+under `Objective_localization_rings_output`. Externally-calibrated conditions automatically run
+after their mount source (`pn_ring_mono`). The first full pass streams 56 sessions of 1-3 GB off
+Teba (hours); every session is cached as it finishes, and re-runs take minutes.
 """)
 code(r"""
 def _cal_order(names):
@@ -181,16 +184,18 @@ print(len(trials), "trials across", trials.condition.nunique(), "conditions")
 md(r"""
 ## 2. Per-condition QC
 
-Inventory, trial-separation/onset lock, stimulus spectra (grouped by true stimulus), and the
-fitted mic mount — including the model chosen (constant offset vs rigid rotation) and the
-per-day stability diagnostic (a large day-to-day spread suggests a remount; note that day and
-elevation are confounded in the July ground-truth collection).
+Inventory, the fitted mic mount (rigid rotation, from `pn_ring_mono`) and its per-day
+stability, the truth-source and mount-consistency checks, trial alignment, an independent
+estimator cross-check, and one onset/spectrogram figure per condition.
 """)
 code(r"""
-inv = (trials.groupby(["condition"])
+GROUP = {n: registry["conditions"][n].get("group", "") for n in summaries}
+RENDER = {n: ("vbap" if registry["conditions"][n].get("render") == "vbap" else "mono") for n in summaries}
+trials["group"] = trials.condition.map(GROUP); trials["render"] = trials.condition.map(RENDER)
+inv = (trials.groupby(["group", "render", "condition"])
        .agg(sessions=("folder", "nunique"), positions=("position", "nunique"),
             n_trials=("trial", "size"), n_reliable=("reliable", "sum"),
-            elevations=("truth_el", lambda e: sorted(set(np.round(e).astype(int)))))
+            n_elevations=("truth_el", lambda e: len(set(np.round(e).astype(int)))))
        .reset_index())
 display(inv)
 """)
@@ -219,9 +224,31 @@ for name, s in summaries.items():
         display(Markdown(f"- `{sess}`: " + "; ".join(issues[:4])))
 """)
 code(r"""
+# Truth source + mount checks.
+# truth_xyz_check: sessions whose SourcePositionXYZ points elsewhere than the logged
+#   azimuth/elevation (the outer VBAP180 sessions: XYZ rotated 180 deg for all but the first
+#   position). The verdict says which one the measured directions follow. If it says XYZ, add
+#   "truth_from": "xyz" to that condition in conditions.json and Run All (no DOA recompute).
+# mount_consistency_check: a mount fitted on the condition's own broadband positions vs the one
+#   applied (from pn_ring_mono). For PHYSICAL conditions a few degrees or less = the Zylia did not
+#   move between recording days; for VBAP it also absorbs rendering rotation (upper bound).
+rows = []
+for name, s in summaries.items():
+    for sess, t in (s.get("truth_xyz_check") or {}).items():
+        rows.append({"condition": name, "session": sess, "n_trials_disagree": t["n_trials_disagree"],
+                     "miss_vs_logged": t["median_miss_vs_logged"], "miss_vs_xyz": t["median_miss_vs_xyz"],
+                     "verdict": t["verdict"]})
+display(pd.DataFrame(rows) if rows else Markdown("**No session has XYZ/angle disagreements.**"))
+mc = pd.DataFrame([{"condition": n, "render": RENDER[n], **(s.get("mount_consistency_check") or {})}
+                   for n, s in summaries.items() if s.get("mount_consistency_check")])
+if len(mc):
+    display(mc.drop(columns=[c for c in ("self_fit_mount", "note") if c in mc]))
+""")
+code(r"""
 # Trial-alignment QC (clip-log sessions). Every number downstream depends on each trial being
 # matched to the right speaker position. `alignment_qc` comes from the global schedule aligner
-# (onsets.align_schedule): n_on_sound should equal n_trials (180) and shift_margin >= 1.
+# (onsets.align_schedule): n_on_sound should equal n_trials (120 per ring session, 240 per
+# outer session) and shift_margin >= 1.
 # `label_shift_audit` is an independent check from the DOAs themselves: within-position
 # scatter and a mount-free rigid-fit residual must be smallest at shift 0. Any `suspect`
 # session must be inspected (its *_onsets.png figure) before its numbers are used.
@@ -299,25 +326,34 @@ code(r"""
 for name in summaries:
     for fname, sub in (("miss_map.png", "noise-like (pink noise + applause)"),
                        ("miss_map_tones.png", "tones (250 Hz + 1000 Hz; note the wider scale)")):
+        # outer conditions: elevations grouped into 20-deg bands
         p = ra.load_condition(name)["figures_dir"] / fname
         if p.exists():
             display(Markdown(f"**{name}** — {sub}")); display(Image(str(p)))
 """)
 code(r"""
+# Median corrected miss by SOUND: inner rings and outer speakers, mono vs VBAP side by side
 rows = []
 for name, s in summaries.items():
     for lab, v in s["corrected_miss_by_stimulus"].items():
-        rows.append(dict(condition=name, stimulus=lab, median_miss_deg=v["median"], n=v["n"]))
-by_stim = pd.DataFrame(rows).pivot(index="stimulus", columns="condition", values="median_miss_deg")
-display(by_stim)
-
-rows = []
-for name, s in summaries.items():
-    for el, v in s.get("by_elevation", {}).items():
-        rows.append(dict(condition=name, elevation_deg=float(el),
+        rows.append(dict(group=GROUP[name], render=RENDER[name], stimulus=lab,
                          median_miss_deg=v["median"], n=v["n"]))
-display(pd.DataFrame(rows).pivot(index="elevation_deg", columns="condition",
-                                 values="median_miss_deg"))
+by_stim = pd.DataFrame(rows)
+display(by_stim.pivot_table(index="stimulus", columns=["group", "render"],
+                            values="median_miss_deg", aggfunc="first"))
+display(by_stim.pivot_table(index="stimulus", columns=["group", "render"], values="n", aggfunc="first"))
+
+# By elevation. Inner: the three rings. Outer: 20-deg bands (the outer speakers sit at ~20
+# different elevations between -22 and +62 deg).
+use = trials[trials.reliable & trials.in_calibration].copy()
+use["el"] = np.where(use.group == "outer", 20 * np.round(use.truth_el / 20), np.round(use.truth_el)) + 0.0
+for g in ("inner", "outer"):
+    sub = use[use.group == g]
+    if len(sub):
+        display(Markdown(f"**{g}** — median corrected miss by "
+                         f"{'ring elevation' if g == 'inner' else '20-deg elevation band (centre)'}"))
+        display(sub.pivot_table(index=["stim_label", "el"], columns="render",
+                                values="miss_corrected", aggfunc="median").round(1))
 """)
 code(r"""
 # Precision vs accuracy: sub-degree precision with a large miss = a systematic bias, not noise.
@@ -334,9 +370,9 @@ md(r"""
 ## 4. Cross-condition comparisons
 
 Matched (azimuth, elevation) cells only; per-stimulus deltas carry bootstrap 95% CIs.
-`room_effect` = anechoic vs CAVE ground truth (12 shared azimuths × 3 elevations);
-`vbap_vs_gt` = rendering penalty vs the physical-speaker floor, with the optimizer's
-energy-vector (r_E) prediction overlaid.
+One VBAP-vs-mono comparison per sound batch (pink noise, phonemes, the five 200 ms sounds) and
+group (`inner_*` = rings pooled, `outer_*` = outer speakers); delta = VBAP − mono, so positive
+means virtualization hurts. Written to `Objective_localization_rings_output\results\comparisons`.
 """)
 code(r"""
 comparisons = cc.run_all(registry, force=FORCE)
@@ -357,29 +393,37 @@ for name in summaries:
 """)
 
 md(r"""
-## 6. All sounds — physical (mono) vs VBAP, Setup1 + Setup2, curtains closed
+## 6. All sounds — physical (mono) vs VBAP, inner rings and outer speakers separately
 
-One matched-cell comparison across every stimulus family (pink noise, phonemes, 250/1000/5000 Hz
-tones, phone ringing, applause), pooled from the six conditions (`compare_all_sounds.py`).
-Positive delta = VBAP localizes worse than the physical speaker at the same (az, el).
-(The July paper layer -- `paper_stats.py` / `make_paper_figures.py` -- lives on `main` /
-`legacy-output-redirect`; it needs the July conditions and is not run here.)
+`compare_all_sounds.py`: one matched-direction comparison per group, broken down by sound
+(pink noise, phonemes, 250/1000/4000 Hz tones, phone ringing, applause). **inner** pools the
+three rings; **outer** is the 24 outer speakers (mono) vs VBAP180 at the same 24 directions.
+Positive delta = VBAP localizes worse than the physical speaker in the same direction. For the
+outer group the second figure plots every direction's VBAP miss against its mono miss.
 """)
 code(r"""
 import compare_all_sounds as cas
-cas.main()
-comp = json.loads((EXP_DIR / "results" / "comparisons" / cas.NAME / "comparison.json").read_text())
-display(pd.DataFrame(comp["per_stimulus"]).T)
-for fig in comp.get("figures", []):
-    if Path(fig).exists():
-        display(Image(fig))
+def _flat(comp):
+    return pd.DataFrame([{"sound": lab, "mono_median_deg": v["mono"]["median"],
+                          "vbap_median_deg": v["vbap"]["median"],
+                          "delta_vbap_minus_mono": v["delta"]["delta"], "delta_ci95": v["delta"]["ci95"],
+                          "significant": v["delta"]["significant"], "n_mono": v["mono"]["n"],
+                          "n_vbap": v["vbap"]["n"], "matched_directions": v["n_matched_cells"]}
+                         for lab, v in comp["per_stimulus"].items()]).set_index("sound")
+
+for group, comp in cas.main().items():
+    display(Markdown(f"### {group}: mono vs VBAP ({comp['n_shared_cells']} matched directions)"))
+    display(_flat(comp))
+    for fig in comp.get("figures", []):
+        if Path(fig).exists():
+            display(Image(fig))
 """)
 
 md(r"""
 ## 7. Alignment check (same table as `python check_alignment.py`)
 
-Every session should show ~180/180 trials on sound, `ambig` False, and no `EXCLUDED` / `CHECK`
-flag. An EXCLUDED session needs a look at its `*_onsets.png` before it is accepted or given an
+Every session should show all trials on sound (120/120 ring sessions, 240/240 outer sessions),
+`ambig` False, and no `EXCLUDED` / `CHECK` flag. An EXCLUDED session needs a look at its `*_onsets.png` before it is accepted or given an
 `alignment_shift_override` in `conditions.json`.
 """)
 code(r"""

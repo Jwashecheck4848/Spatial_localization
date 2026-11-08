@@ -1,36 +1,48 @@
-"""Mono vs VBAP, broken down by every recorded sound type, pooled Setup1 + Setup2 (CC).
+"""Mono vs VBAP by sound type, for the inner rings and for the outer speakers separately.
 
-Each stimulus family lives in its own condition (pn_s12_*, fphon_s12_*, newstim_s12_*) because
-the three batches were recorded at different times with different folder-naming conventions
-(see conditions.json). This script concatenates their per-trial results into one "mono" and one
-"vbap" dataframe and reuses compare_conditions.py's matched-cell statistics, so the output is
-ONE comparison covering all seven stimuli (pink noise, phonemes, 250/1000/5000 Hz tone, phone
-ringing, applause) instead of three separate per-family comparisons.
+Rings branch (Objective_localization_rings). Each sound batch lives in its own condition
+(pn_*, fphon_*, newstim_*), so this script concatenates their per-trial results into one "mono"
+and one "vbap" table per group and reuses compare_conditions.py's matched-cell statistics:
 
-Prereq: run_analysis.py must already have produced results for all six conditions below.
+  inner  = the three rings (el -20, 0, +20) pooled: *_ring_mono vs *_ring_vbap
+  outer  = the 24 outer speakers: *_outer_mono vs *_outer_vbap (VBAP180)
 
-Run:  python3 compare_all_sounds.py
-Writes results/comparisons/all_sounds_mono_vs_vbap/comparison.json and
-figures/comparisons/all_sounds_mono_vs_vbap_by_stimulus.png (+ azimuth_profile.png).
+The two groups are never pooled. Each comparison covers every sound (pink noise, phonemes,
+250/1000/4000 Hz tones, phone ringing, applause), broken down per sound.
+
+Prereq: run_analysis.py has produced results for the conditions below.
+
+Run:  python compare_all_sounds.py               (both groups)
+      python compare_all_sounds.py --group outer
+Writes <output_root>/results/comparisons/all_sounds_<group>_mono_vs_vbap/comparison.json and
+<output_root>/figures/comparisons/all_sounds_<group>_mono_vs_vbap_*.png
+(output_root comes from conditions.json).
 """
 from __future__ import annotations
 
+import argparse
 import json
-from pathlib import Path
 
 import pandas as pd
 
 from compare_conditions import (
-    EXP_DIR, _load_registry, _results_dir, load_condition_results,
-    compare_pair, _fig_by_stimulus, _fig_azimuth_profile,
+    _load_registry, _results_dir, load_condition_results, output_root,
+    compare_pair, _fig_by_stimulus, _fig_profile, _profile_suffix,
 )
 
-MONO_CONDITIONS = ["pn_s12_mono_cc", "fphon_s12_mono_cc", "newstim_s12_mono_cc"]
-VBAP_CONDITIONS = ["pn_s12_vbap_cc", "fphon_s12_vbap_cc", "newstim_s12_vbap_cc"]
-NAME = "all_sounds_mono_vs_vbap"
+GROUPS = {
+    "inner": (["pn_ring_mono", "fphon_ring_mono", "newstim_ring_mono"],
+              ["pn_ring_vbap", "fphon_ring_vbap", "newstim_ring_vbap"]),
+    "outer": (["pn_outer_mono", "fphon_outer_mono", "newstim_outer_mono"],
+              ["pn_outer_vbap", "fphon_outer_vbap", "newstim_outer_vbap"]),
+}
 
 
-def _load_and_concat(registry: dict, names: list[str]) -> pd.DataFrame:
+def name_of(group: str) -> str:
+    return f"all_sounds_{group}_mono_vs_vbap"
+
+
+def _load_and_concat(registry: dict, names: list[str]) -> pd.DataFrame | None:
     frames = []
     for name in names:
         if name not in registry["conditions"] or not registry["conditions"][name].get("enabled", True):
@@ -43,40 +55,58 @@ def _load_and_concat(registry: dict, names: list[str]) -> pd.DataFrame:
             continue
         df, _ = load_condition_results(rd)
         frames.append(df)
-    if not frames:
-        raise SystemExit(f"None of {names} have results yet.")
-    return pd.concat(frames, ignore_index=True)
+    return pd.concat(frames, ignore_index=True) if frames else None
 
 
-def main() -> None:
-    registry = _load_registry()
-    df_mono = _load_and_concat(registry, MONO_CONDITIONS)
-    df_vbap = _load_and_concat(registry, VBAP_CONDITIONS)
-
-    comp = compare_pair(df_mono, df_vbap, "mono", "vbap")
+def run_group(registry: dict, group: str) -> dict | None:
+    mono_names, vbap_names = GROUPS[group]
+    name = name_of(group)
+    df_mono = _load_and_concat(registry, mono_names)
+    df_vbap = _load_and_concat(registry, vbap_names)
+    if df_mono is None or df_vbap is None:
+        print(f"  [skip] {name}: mono or VBAP results missing")
+        return None
+    # a = VBAP, b = mono, so delta = VBAP - mono (positive = VBAP localizes worse), the same
+    # orientation as the registry comparisons. (On newdata-fix this call had mono first, so its
+    # all-sounds delta was mono - VBAP although the notebook text said VBAP - mono.)
+    comp = compare_pair(df_vbap, df_mono, "vbap", "mono")
     if "error" in comp:
-        raise SystemExit(f"{NAME}: {comp['error']}")
+        print(f"  [skip] {name}: {comp['error']}")
+        return None
 
-    out_dir = EXP_DIR / "results" / "comparisons" / NAME
-    fig_dir = EXP_DIR / "figures" / "comparisons"
+    root = output_root(registry)
+    out_dir = root / "results" / "comparisons" / name
+    fig_dir = root / "figures" / "comparisons"
     out_dir.mkdir(parents=True, exist_ok=True)
     fig_dir.mkdir(parents=True, exist_ok=True)
-
-    f1 = fig_dir / f"{NAME}_by_stimulus.png"
+    f1 = fig_dir / f"{name}_by_stimulus.png"
     _fig_by_stimulus(comp, f1)
-    f2 = fig_dir / f"{NAME}_azimuth_profile.png"
-    _fig_azimuth_profile(df_mono, df_vbap, comp, f2)
+    f2 = fig_dir / f"{name}_{_profile_suffix(comp)}.png"
+    _fig_profile(df_vbap, df_mono, comp, f2)
     comp["figures"] = [str(f1), str(f2)]
-    comp["_provenance"] = {"mono_conditions": MONO_CONDITIONS, "vbap_conditions": VBAP_CONDITIONS}
-
+    comp["_provenance"] = {"group": group, "mono_conditions": mono_names,
+                           "vbap_conditions": vbap_names}
     out_json = out_dir / "comparison.json"
     out_json.write_text(json.dumps(comp, indent=2), encoding="utf-8")
-    print(f"[ok] {NAME}: {comp['n_shared_cells']} matched cells; "
-          f"stimuli = {list(comp['per_stimulus'].keys())}")
+    print(f"[ok] {name}: {comp['n_shared_cells']} matched directions; "
+          f"sounds = {list(comp['per_stimulus'].keys())}")
     print(f"wrote {out_json}")
-    print(f"wrote {f1}")
-    print(f"wrote {f2}")
+    return comp
+
+
+def main(groups: list[str] | None = None, conditions_file: str = "conditions.json") -> dict:
+    registry = _load_registry(conditions_file)
+    out = {}
+    for g in groups or list(GROUPS):
+        comp = run_group(registry, g)
+        if comp is not None:
+            out[g] = comp
+    return out
 
 
 if __name__ == "__main__":
-    main()
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--group", choices=sorted(GROUPS), default=None, help="one group only")
+    ap.add_argument("--conditions-file", default="conditions.json")
+    a = ap.parse_args()
+    main([a.group] if a.group else None, a.conditions_file)

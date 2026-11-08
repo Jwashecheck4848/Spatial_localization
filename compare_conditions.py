@@ -31,6 +31,7 @@ from zyldoa import stats
 
 EXP_DIR = Path(__file__).resolve().parent
 BLUE, ORANGE, GREEN, GRAY = "#5B7FA5", "#E8873C", "#4C9A6B", "#9aa0a6"
+IRREGULAR_N_EL = 6     # more distinct elevations than this = irregular layout (outer speakers)
 
 
 def _load_registry(conditions_file: Path | str = "conditions.json") -> dict:
@@ -38,6 +39,16 @@ def _load_registry(conditions_file: Path | str = "conditions.json") -> dict:
     if not cf.is_absolute():
         cf = EXP_DIR / cf
     return json.loads(cf.read_text(encoding="utf-8"))
+
+
+def output_root(registry: dict) -> Path:
+    """Where cross-condition comparisons go: the registry's `output_root` when set (the rings
+    branch writes everything under Objective_localization_rings_output), else this folder."""
+    p = registry.get("output_root")
+    if not p:
+        return EXP_DIR
+    p = Path(p)
+    return p if p.is_absolute() else EXP_DIR / p
 
 
 def _results_dir(registry: dict, name: str) -> Path:
@@ -111,11 +122,16 @@ def compare_pair(df_a: pd.DataFrame, df_b: pd.DataFrame, label_a: str, label_b: 
     headline = {f"{label_a}": stats.stat(xa), f"{label_b}": stats.stat(xb),
                 "delta": stats.delta_stat(xa, xb)}
 
-    # per-elevation view of the noise-like delta
+    # per-elevation view of the noise-like delta. Irregular layouts (the outer speakers sit at
+    # ~20 different elevations) are grouped into 20-deg bands, keyed by the band centre.
+    shared_els = sorted({e for _, e in shared})
+    banded = len(shared_els) > IRREGULAR_N_EL
+    band = (lambda e: int(20 * round(e / 20))) if banded else (lambda e: e)
+    a_el = a["cell_el"].map(band); b_el = b["cell_el"].map(band)
     by_el = {}
-    for el in sorted({e for _, e in shared}):
-        va = a.loc[a["stim_label"].isin(nl) & (a["cell_el"] == el), "miss_corrected"].to_numpy(float)
-        vb = b.loc[b["stim_label"].isin(nl) & (b["cell_el"] == el), "miss_corrected"].to_numpy(float)
+    for el in sorted({band(e) for e in shared_els}):
+        va = a.loc[a["stim_label"].isin(nl) & (a_el == el), "miss_corrected"].to_numpy(float)
+        vb = b.loc[b["stim_label"].isin(nl) & (b_el == el), "miss_corrected"].to_numpy(float)
         by_el[str(el)] = {f"{label_a}": stats.stat(va), f"{label_b}": stats.stat(vb),
                           "delta": stats.delta_stat(va, vb)}
 
@@ -124,6 +140,7 @@ def compare_pair(df_a: pd.DataFrame, df_b: pd.DataFrame, label_a: str, label_b: 
             "shared_elevations": sorted({e for _, e in shared}),
             "shared_azimuths": sorted({z for z, _ in shared}),
             "noise_like_headline": headline, "noise_like_by_elevation": by_el,
+            "elevation_banded_20deg": bool(banded),
             "per_stimulus": per_stim}
 
 
@@ -163,6 +180,43 @@ def _fig_by_stimulus(comp: dict, out_png: Path) -> None:
     fig.tight_layout(); fig.savefig(out_png, dpi=200); plt.close(fig)
 
 
+def _profile_suffix(comp: dict) -> str:
+    return ("per_direction" if len(comp.get("shared_elevations", [])) > IRREGULAR_N_EL
+            else "azimuth_profile")
+
+
+def _fig_profile(df_a, df_b, comp: dict, out_png: Path, pred: pd.DataFrame | None = None) -> None:
+    if _profile_suffix(comp) == "per_direction":
+        _fig_per_direction(df_a, df_b, comp, out_png)
+    else:
+        _fig_azimuth_profile(df_a, df_b, comp, out_png, pred=pred)
+
+
+def _fig_per_direction(df_a, df_b, comp: dict, out_png: Path) -> None:
+    """Irregular layouts (outer speakers): one point per matched direction and sound, A's
+    median miss against B's. Above the diagonal = A (VBAP) localizes worse there."""
+    a = _cells(_usable(df_a)); b = _cells(_usable(df_b))
+    ma = a.groupby(["stim_label", "cell_az", "cell_el"])["miss_corrected"].median()
+    mb = b.groupby(["stim_label", "cell_az", "cell_el"])["miss_corrected"].median()
+    m = pd.concat([ma.rename("a"), mb.rename("b")], axis=1).dropna().reset_index()
+    labs = stats.stim_order(sorted(m["stim_label"].unique()))
+    fig, ax = plt.subplots(figsize=(6.2, 5.6))
+    cmap = plt.get_cmap("tab10")
+    for k, lab in enumerate(labs):
+        sub = m[m["stim_label"] == lab]
+        ax.scatter(sub["b"], sub["a"], s=22, color=cmap(k % 10), label=f"{lab} ({len(sub)})",
+                   alpha=0.85, edgecolors="none")
+    hi = float(np.nanmax([m["a"].max(), m["b"].max(), 10.0])) * 1.05 if len(m) else 10.0
+    ax.plot([0, hi], [0, hi], color=GRAY, lw=1, ls="--")
+    ax.set_xlim(0, hi); ax.set_ylim(0, hi); ax.set_aspect("equal")
+    ax.set_xlabel(f"{comp['b']}: median corrected miss (deg)")
+    ax.set_ylabel(f"{comp['a']}: median corrected miss (deg)")
+    ax.set_title(f"one point per direction and sound ({comp['n_shared_cells']} matched directions)\n"
+                 f"above the dashed line = {comp['a']} worse than {comp['b']}", fontsize=9)
+    ax.legend(fontsize=7, frameon=False, loc="upper left")
+    fig.tight_layout(); fig.savefig(out_png, dpi=200); plt.close(fig)
+
+
 def _fig_azimuth_profile(df_a, df_b, comp: dict, out_png: Path,
                          pred: pd.DataFrame | None = None) -> None:
     a = _cells(_usable(df_a)); b = _cells(_usable(df_b))
@@ -194,8 +248,8 @@ def _fig_azimuth_profile(df_a, df_b, comp: dict, out_png: Path,
 def run_comparison(registry: dict, spec: dict, force: bool = False) -> dict | None:
     name = spec["name"]
     la, lb = spec["a"], spec["b"]
-    out_dir = EXP_DIR / "results" / "comparisons" / name
-    fig_dir = EXP_DIR / "figures" / "comparisons"
+    out_dir = output_root(registry) / "results" / "comparisons" / name
+    fig_dir = output_root(registry) / "figures" / "comparisons"
     out_json = out_dir / "comparison.json"
     for cond in (la, lb):
         rd = _results_dir(registry, cond)
@@ -205,7 +259,7 @@ def run_comparison(registry: dict, spec: dict, force: bool = False) -> dict | No
     if out_json.exists() and not force:
         comp = json.loads(out_json.read_text(encoding="utf-8"))
         comp["figures"] = [str(fig_dir / f"{name}_by_stimulus.png"),
-                           str(fig_dir / f"{name}_azimuth_profile.png")]
+                           str(fig_dir / f"{name}_{_profile_suffix(comp)}.png")]
         return comp
 
     df_a, _ = load_condition_results(_results_dir(registry, la))
@@ -228,8 +282,8 @@ def run_comparison(registry: dict, spec: dict, force: bool = False) -> dict | No
     figs = []
     f1 = fig_dir / f"{name}_by_stimulus.png"
     _fig_by_stimulus(comp, f1); figs.append(str(f1))
-    f2 = fig_dir / f"{name}_azimuth_profile.png"
-    _fig_azimuth_profile(df_a, df_b, comp, f2, pred=pred); figs.append(str(f2))
+    f2 = fig_dir / f"{name}_{_profile_suffix(comp)}.png"
+    _fig_profile(df_a, df_b, comp, f2, pred=pred); figs.append(str(f2))
     comp["figures"] = figs
     out_json.write_text(json.dumps(comp, indent=2), encoding="utf-8")
     print(f"  [ok] {name}: {comp['n_shared_cells']} matched cells; wrote {out_json}")

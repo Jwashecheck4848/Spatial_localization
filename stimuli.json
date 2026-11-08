@@ -1,5 +1,5 @@
 {
-  "_provenance": "Stimulus playlist for the clip-log format. Family is read from the clip log's ClipName column (filename as fallback) and mapped to these indices via zyldoa/unity.py:FAMILY_STIM_INDEX. `type` drives the DOA band (broadband_noise = 0.4-1.2 kHz; tone = +/-1/6 octave around dominant_hz). The analysis window is taken PER TRIAL from the clip log (ClipEnd - ClipStart, minus 20 ms at each end; pipeline.clip_window); `clip_duration_s` here is only a fallback. NOTE: pink noise is a 200 ms clip in the new recordings too (01_pink_noise.wav, ClipEnd-ClipStart = 0.200 s) -- it previously fell through to the legacy 0.10-0.40 s window and 0.15-0.55 s SNR window, i.e. mostly post-stimulus reverberation.",
+  "_provenance": "Stimulus playlist for the clip-log format. Family is read from the clip log's ClipName column (filename as fallback) and mapped to these indices via zyldoa/unity.py:FAMILY_STIM_INDEX. `type` drives the DOA band (broadband_noise = 0.4-1.2 kHz; tone = +/-1/6 octave around dominant_hz). The analysis window is taken PER TRIAL from the clip log (ClipEnd - ClipStart, minus 20 ms at each end; pipeline.clip_window); `clip_duration_s` here is only a fallback. NOTE: pink noise is a 200 ms clip in the new recordings too (01_pink_noise.wav, ClipEnd-ClipStart = 0.200 s) -- it previously fell through to the legacy 0.10-0.40 s window and 0.15-0.55 s SNR window, i.e. mostly post-stimulus reverberation. Index 7 (4000 Hz tone) was added for the 2026-11 rings recordings, which use it instead of the 5000 Hz tone.",
   "0": {
     "type": "broadband_noise",
     "dominant_hz": null,
@@ -41,5 +41,12 @@
     "dominant_hz": null,
     "label": "applause",
     "clip_duration_s": 0.2
+  },
+  "7": {
+    "type": "tone",
+    "dominant_hz": 4000,
+    "label": "4000 Hz tone",
+    "clip_duration_s": 0.2,
+    "_note": "Rings recordings (2026-11). kr ~3.6 on the 49 mm sphere: far above the ~1.1 kHz limit of the first-order intensity estimator, so this tone mostly measures spatial aliasing. It is kept in the statistics (below run_analysis.MAX_RELIABLE_HZ) so it can be compared mono vs VBAP, but it is not a measure of localization accuracy."
   }
 }

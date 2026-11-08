@@ -1,5 +1,8 @@
 # Zylia localization analysis — unified multi-condition pipeline
 
+> **Branch `rings-analysis`:** analyses the 2026-11 rings recording (`Objective_localization_rings`).
+> Conditions, changes and what to check: `RINGS_ANALYSIS.md`. Earlier clip-log fix: `NEWDATA_FIX.md`.
+
 Measures how accurately a Zylia ZM-1 (19-mic rigid sphere) detects a sound's direction versus
 the known target direction, for every recorded condition of the CAVE validation study:
 ground-truth speaker (CAVE + anechoic chamber), Optimized VBAP, and (when recorded) Dolby

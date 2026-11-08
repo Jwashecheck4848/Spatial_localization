@@ -125,9 +125,15 @@ def miss_map(trials: list[dict], out_path: Path,
            and t["stim_label"] in stims]
     if not rel:
         return
+    # Rings/grids have a few elevations; irregular layouts (the outer speakers: ~20 different
+    # elevations) are grouped into 20-deg elevation bands so the figure stays readable. Each
+    # arrow still starts at its own true direction.
+    banded = len({int(round(float(t["truth_el"]))) for t in rel}) > 6
     cells: dict[tuple, list] = {}
     for t in rel:
-        key = (int(round(float(t["truth_az"]))) % 360, int(round(float(t["truth_el"]))))
+        el_t = float(t["truth_el"])
+        key = (int(round(float(t["truth_az"]))) % 360,
+               int(20 * round(el_t / 20)) if banded else int(round(el_t)))
         cells.setdefault(key, []).append(t)
     az_vals = sorted({k[0] for k in cells})
     el_vals = sorted({k[1] for k in cells})
@@ -137,6 +143,7 @@ def miss_map(trials: list[dict], out_path: Path,
             "miss": float(np.median([float(t["miss_corrected"]) for t in ts])),
             "az": stats.circmedian([float(t["doa_az_cal"]) for t in ts]),
             "el": float(np.median([float(t["doa_el_cal"]) for t in ts])),
+            "t_el": float(np.median([float(t["truth_el"]) for t in ts])),
             "n": len(ts),
         }
 
@@ -154,7 +161,7 @@ def miss_map(trials: list[dict], out_path: Path,
     axh.set_yticks(range(len(el_vals)))
     axh.set_yticklabels([f"{e:+d}" for e in el_vals], fontsize=8)
     axh.set_xlabel("true azimuth (deg)")
-    axh.set_ylabel("elevation (deg)")
+    axh.set_ylabel("elevation band (deg)" if banded else "elevation (deg)")
     for (a, e), v in agg.items():
         dark = v["miss"] > 0.6 * vmax
         axh.text(az_vals.index(a), el_vals.index(e), f"{v['miss']:.0f}",
@@ -172,7 +179,7 @@ def miss_map(trials: list[dict], out_path: Path,
                 continue
             th0 = np.radians(a)
             dth = np.radians(((v["az"] - a + 180) % 360) - 180)
-            dr = float(np.clip((v["el"] - e) / 90.0, -0.45, 0.45))
+            dr = float(np.clip((v["el"] - v["t_el"]) / 90.0, -0.45, 0.45))
             col = plt.cm.viridis(min(v["miss"], vmax) / vmax)
             ax.annotate("", xy=(th0 + dth, 1.0 + dr), xytext=(th0, 1.0),
                         arrowprops=dict(arrowstyle="->", color=col, lw=1.6))
@@ -181,7 +188,7 @@ def miss_map(trials: list[dict], out_path: Path,
         ax.set_yticks([])
         ax.set_xticks(np.radians(range(0, 360, 45)))
         ax.tick_params(labelsize=7)
-        ax.set_title(f"el {e:+d} deg", fontsize=10)
+        ax.set_title(f"el {e - 10:+d} to {e + 10:+d} deg" if banded else f"el {e:+d} deg", fontsize=10)
     fig.text(0.5, 0.015,
              "arrows: true direction (gray dot) -> median measured direction; "
              "tangential = azimuth error, radial = elevation error (outward = heard too high)",
