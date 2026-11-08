@@ -20,9 +20,10 @@ and `figures\comparisons\`). Nothing is written to the data folder.
 
 Sounds: pink noise, female phonemes (Ah … Za), 250 / 1000 / **4000** Hz tones, phone ringing,
 applause. The inner VBAP sessions place phantom sources at the ring positions (rendered by the
-outer speakers); the outer VBAP180 sessions place them at the outer-speaker directions, which
-the outer mono sessions play directly. Mono and VBAP sessions use identical positions within
-each group, so every comparison is on matched directions.
+outer speakers), so inner mono and VBAP share all 36 directions. The outer speakers are the
+VBAP loudspeakers themselves: a phantom placed exactly at one of them would just play that
+speaker, so the outer VBAP180 phantoms were rotated 180° in azimuth in Unity (same elevation).
+Outer mono and outer VBAP therefore share elevations but no direction.
 
 ## 2. Conditions (`conditions.json`)
 
@@ -31,22 +32,29 @@ each group, so every comparison is on matched directions.
 | inner | `pn_ring_mono` (**mount source**) | `pn_ring_vbap` | `pink_noise_{minus20,0,plus20}_{mono,VBAP}` |
 | inner | `fphon_ring_mono` | `fphon_ring_vbap` | `female_phonemes_{minus20,0,plus20}_*` |
 | inner | `newstim_ring_mono` | `newstim_ring_vbap` | 250/1000/4000 Hz, phone ringing, applause × 3 rings |
-| outer | `pn_outer_mono` | `pn_outer_vbap` | `pink_noise_outer_mono` / `pink_noise_outer_VBAP180` |
+| outer | `pn_outer_mono` | `pn_outer_vbap` † | `pink_noise_outer_mono` / `pink_noise_outer_VBAP180` |
 | outer | `fphon_outer_mono` | `fphon_outer_vbap` | `female_phonemes_outer_*` |
 | outer | `newstim_outer_mono` | `newstim_outer_vbap` | `250hz_outer_mono` … / `250hz_tone_VBAP180` …, phone, applause |
 
 * Inner = the three rings pooled per sound; mono and VBAP kept apart. Outer = never pooled with
   the rings. `newstim_*` results are reported per sound (`corrected_miss_by_stimulus`).
+* † All three `*_outer_vbap` conditions use `"truth_from": "logged_rot180"`: each trial is
+  scored against its logged direction turned 180° in azimuth (see 4.1).
 * Folder filters were checked against all 56 folder names on Teba: every session lands in
   exactly one condition, with the right sound and render (SourceType). This includes
   `250hz_tone__plus20_VBAP` (double underscore) and the outer tones, whose folders say
   `250hz_outer_mono` / `250hz_tone_VBAP180` (no "outer").
-* One mount: rigid rotation fitted on the physical ring pink noise (36 positions, 3 elevations,
-  `tol_deg` 30 so every position is kept), applied to every other condition, outer included.
-  VBAP error is therefore rendering error.
+* One mount: rigid rotation fitted on the **mono pink noise** of the three rings (36 positions,
+  3 elevations, `tol_deg` 30 so every position is kept), then applied unchanged to every other
+  sound and condition, inner and outer, mono and VBAP. Nothing else is refitted. VBAP error is
+  therefore rendering error. (The Zylia was not touched between recording days; the outer mono
+  sessions provide an independent check, 4.2.)
 * Comparisons: VBAP − mono per sound batch and group (`inner_pink_vbap_vs_mono`,
   `outer_pink_vbap_vs_mono`, …) and, in `compare_all_sounds.py`, one table per group covering
-  all seven sounds. Positive delta = VBAP localizes worse.
+  all seven sounds. Positive delta = VBAP localizes worse. Inner comparisons use matched
+  directions. Outer comparisons (`"match": "pooled"`) compare each side over all of its own
+  directions, plus 20° elevation bands (same elevations on both sides) and a per-sound plot
+  of miss against elevation.
 
 ## 3. Code changes
 
@@ -59,19 +67,21 @@ each group, so every comparison is on matched directions.
     folder name) would have analysed it as pink noise. A disagreement is printed as a note.
   * Also returns the direction implied by `SourcePositionXYZ` (see 4.1).
 * `run_analysis.py`
-  * `truth_xyz_check` (summary.json + `[TRUTH CHECK]` line): for trials whose XYZ and logged
-    angles disagree, the median miss against each, and a verdict.
-  * `truth_from` condition option: `"logged"` (default) or `"xyz"`. Re-scores without
-    recomputing any DOA.
+  * `truth_from` condition option: `"logged"` (default), `"logged_rot180"` (azimuth + 180°,
+    used for the outer VBAP180 conditions) or `"xyz"`. Re-scores without recomputing any DOA.
+  * `truth_check` (summary.json + `[TRUTH CHECK]` line): for the VBAP180 sessions (and any run
+    not scored against the plain logged angles), the median miss against all three candidate
+    truths, a verdict, and any position the audio places somewhere other than the chosen truth.
   * `mount_consistency_check` (summary.json + `[mount check]` line) for every condition scored
     with the borrowed mount: a rotation fitted on the condition's own broadband positions,
     compared with the applied one.
   * `all_trials.csv` gains `truth_az_xyz`, `truth_el_xyz`, `miss_corrected_xyz`.
   * `MAX_RELIABLE_HZ` stays 5000 (strict <), so the 4000 Hz tone is in the statistics (see 4.3).
-* `compare_conditions.py`: comparisons go under `output_root` (from `conditions.json`); the
-  outer layout (about 20 different elevations) gets 20° elevation bands and a per-direction
-  VBAP-vs-mono scatter instead of the ring azimuth profile.
-* `compare_all_sounds.py`: separate `inner` and `outer` comparisons.
+* `compare_conditions.py`: comparisons go under `output_root` (from `conditions.json`); a
+  `"match": "pooled"` mode for layouts with no shared direction (outer mono vs VBAP180), with
+  20° elevation bands and a miss-vs-elevation figure per sound instead of the ring azimuth
+  profile.
+* `compare_all_sounds.py`: separate `inner` (matched) and `outer` (pooled) comparisons.
   **Sign fix:** on `newdata-fix` this script passed mono first, so its delta was mono − VBAP
   (its `comparison.json` said `"delta_orientation": "mono - vbap"`) while the notebook text said
   VBAP − mono. It is now VBAP − mono, like the per-batch comparisons. The per-batch
@@ -86,37 +96,41 @@ each group, so every comparison is on matched directions.
   elevation (inner) and 20° band (outer); section 6 = inner and outer mono vs VBAP, one row per
   sound.
 * `tests/test_rings_end_to_end.py`: synthetic sessions named and logged like the real ones
-  (three pink rings mono + VBAP; outer pink, applause and phonemes mono + VBAP180 with the
-  180°-rotated XYZ; the misnamed phoneme CSV), run through the real `conditions.json`, the
-  comparisons and `compare_all_sounds`. The notebook was also executed end to end on that
-  synthetic output.
+  (three pink rings mono + VBAP; outer pink, applause and phonemes mono + VBAP180 with
+  phantoms played 180° from the logged direction and the XYZ pattern seen on Teba; the
+  misnamed phoneme CSV), run through the real `conditions.json`, the comparisons and
+  `compare_all_sounds`. One synthetic phoneme position is played unrotated to check that the
+  truth check flags it. The notebook was also executed end to end on that synthetic output.
 
 ## 4. Check these after the first run
 
-### 4.1 Outer VBAP180 sessions: XYZ disagrees with the logged angles
+### 4.1 Outer VBAP180 truth: logged direction + 180°
 
-In all seven `*VBAP180` clip logs, `SourcePositionXYZ` is rotated 180° about the vertical
-(x and z negated) relative to `SourcePositionAzimuth`, for every position except the first (in
-the phoneme session, every trial except the first). In every other session (all mono, all ring
-VBAP) the two agree exactly. The logged angles match the outer mono sessions, so they are used
-as truth. The run prints, per VBAP180 session, the median miss against both:
+The phantoms were rotated 180° in azimuth in Unity, but `SourcePositionAzimuth/Elevation` in
+the VBAP180 logs is the unrotated outer-speaker direction (identical to the outer mono logs).
+`SourcePositionXYZ` is rotated, except for the first position (the first trial in the phoneme
+session), which was logged unrotated. Scoring therefore uses `logged_rot180` for every trial,
+and the run checks it against the other two readings:
 
 ```
-[TRUTH CHECK] pink_noise_outer_VBAP180___...: 230 trial(s) ... vs logged angles X deg, vs XYZ Y deg -> verdict
+[TRUTH CHECK] pink_noise_outer_VBAP180___...: scored against 'logged_rot180'. Median corrected
+miss by candidate truth: {'logged': ..., 'logged_rot180': ..., 'xyz': ...} -> OK: the audio follows 'logged_rot180'
 ```
 
-If the verdict says the audio follows XYZ, add `"truth_from": "xyz"` to the three `*_outer_vbap`
-conditions and Run All again (minutes; no DOA recompute). It is worth asking whoever ran Unity
-what the "180" means.
+Expected: `OK`, with `logged` around 100°+ and `logged_rot180` near the other VBAP misses. If a
+position is listed underneath (for example the first one fitting `logged` or `xyz`), that
+position was not played rotated; the verdict then says whether `"truth_from": "xyz"` would fit
+the whole session. Changing it re-scores in minutes, without recomputing DOAs.
 
 ### 4.2 Did the Zylia move between recording days?
 
-Mono rings were recorded 11/03–11/04, VBAP rings 11/04–11/05, outer mono 11/06, outer VBAP180
-11/06 and 11/08. Every session is scored with the 11/03–04 mount. Check
+It shouldn't have: the Zylia was not touched between 11/03 and 11/08, so every session is
+scored with the one mount from the mono ring pink noise. As a confirmation,
 `mount_consistency_check` for the **mono** outer conditions (notebook section 2, or
-`check_alignment.py`): a few degrees or less means one mount is fine. `pn_ring_mono` also
-reports `mounting_by_day` (11/03 vs 11/04). For VBAP conditions the self-fit also absorbs any
-rendering rotation, so a larger number there is not by itself a mount problem.
+`check_alignment.py`) fits a mount on the outer speakers alone; it should agree within a few
+degrees. `pn_ring_mono` also reports `mounting_by_day` (11/03 vs 11/04). For VBAP conditions
+the self-fit also absorbs any rendering rotation, so a larger number there is not a mount
+problem.
 
 ### 4.3 4000 Hz tone
 

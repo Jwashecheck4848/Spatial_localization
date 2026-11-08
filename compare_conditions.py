@@ -80,8 +80,16 @@ def _usable(df: pd.DataFrame) -> pd.DataFrame:
     return df[df["reliable"] & df["in_calibration"]]
 
 
-def compare_pair(df_a: pd.DataFrame, df_b: pd.DataFrame, label_a: str, label_b: str) -> dict:
-    """Matched-cell comparison: per-stimulus pooled stats + per-cell paired deltas."""
+def compare_pair(df_a: pd.DataFrame, df_b: pd.DataFrame, label_a: str, label_b: str,
+                 match: str = "cells") -> dict:
+    """Matched-cell comparison: per-stimulus pooled stats + per-cell paired deltas.
+
+    match="pooled": no direction matching -- every usable trial of each side, per stimulus.
+    For the outer group, whose VBAP180 phantoms sit 180 deg (in azimuth) from the speakers that
+    the mono sessions play, so no direction is shared; the elevations are the same, so the
+    elevation-band view stays like-for-like."""
+    if match == "pooled":
+        return _compare_pooled(df_a, df_b, label_a, label_b)
     a = _cells(_usable(df_a))
     b = _cells(_usable(df_b))
     cells_a = {(int(az), int(el)) for az, el in a[["cell_az", "cell_el"]].drop_duplicates().values}
@@ -144,6 +152,44 @@ def compare_pair(df_a: pd.DataFrame, df_b: pd.DataFrame, label_a: str, label_b: 
             "per_stimulus": per_stim}
 
 
+def _compare_pooled(df_a: pd.DataFrame, df_b: pd.DataFrame, label_a: str, label_b: str) -> dict:
+    a = _cells(_usable(df_a))
+    b = _cells(_usable(df_b))
+    labels = stats.stim_order(sorted(set(a["stim_label"]) & set(b["stim_label"])))
+    if not labels:
+        return {"error": f"no stimulus in common between {label_a} and {label_b}"}
+    ndir = lambda d: int(d[["cell_az", "cell_el"]].drop_duplicates().shape[0])
+    per_stim = {}
+    for lab in labels:
+        sa, sb = a[a["stim_label"] == lab], b[b["stim_label"] == lab]
+        xa = sa["miss_corrected"].to_numpy(float); xb = sb["miss_corrected"].to_numpy(float)
+        per_stim[lab] = {f"{label_a}": stats.stat(xa), f"{label_b}": stats.stat(xb),
+                         "delta": stats.delta_stat(xa, xb),
+                         "per_cell_delta_median": None, "n_matched_cells": 0,
+                         f"n_directions_{label_a}": ndir(sa), f"n_directions_{label_b}": ndir(sb)}
+    nl = stats.NOISE_LIKE
+    xa = a.loc[a["stim_label"].isin(nl), "miss_corrected"].to_numpy(float)
+    xb = b.loc[b["stim_label"].isin(nl), "miss_corrected"].to_numpy(float)
+    headline = {f"{label_a}": stats.stat(xa), f"{label_b}": stats.stat(xb),
+                "delta": stats.delta_stat(xa, xb)}
+    els = sorted(set(a["cell_el"]) | set(b["cell_el"]))
+    banded = len(els) > IRREGULAR_N_EL
+    band = (lambda e: int(20 * round(e / 20))) if banded else (lambda e: e)
+    a_el = a["cell_el"].map(band); b_el = b["cell_el"].map(band)
+    by_el = {}
+    for el in sorted({band(e) for e in els}):
+        va = a.loc[a["stim_label"].isin(nl) & (a_el == el), "miss_corrected"].to_numpy(float)
+        vb = b.loc[b["stim_label"].isin(nl) & (b_el == el), "miss_corrected"].to_numpy(float)
+        by_el[str(el)] = {f"{label_a}": stats.stat(va), f"{label_b}": stats.stat(vb),
+                          "delta": stats.delta_stat(va, vb)}
+    return {"a": label_a, "b": label_b, "delta_orientation": f"{label_a} - {label_b}",
+            "matching": "pooled", "n_shared_cells": 0,
+            "n_directions": {label_a: ndir(a), label_b: ndir(b)},
+            "shared_elevations": els, "shared_azimuths": [],
+            "noise_like_headline": headline, "noise_like_by_elevation": by_el,
+            "elevation_banded_20deg": bool(banded), "per_stimulus": per_stim}
+
+
 def _load_predictions(pred_path: Path) -> pd.DataFrame | None:
     if not pred_path.exists():
         return None
@@ -174,22 +220,59 @@ def _fig_by_stimulus(comp: dict, out_png: Path) -> None:
     ax.bar(x + 0.2, mb, 0.38, yerr=eb, color=BLUE, capsize=3, label=lb)
     ax.set_xticks(x); ax.set_xticklabels(labs, rotation=30, ha="right", fontsize=8)
     ax.set_ylabel("median corrected miss (deg)")
-    ax.set_title(f"{la} vs {lb} — matched directions (n={comp['n_shared_cells']} cells), "
-                 "bars = bootstrap 95% CI")
+    if comp.get("matching") == "pooled":
+        nd = comp["n_directions"]
+        what = f"all directions, not matched ({nd[la]} vs {nd[lb]} directions)"
+    else:
+        what = f"matched directions (n={comp['n_shared_cells']} cells)"
+    ax.set_title(f"{la} vs {lb} — {what}, bars = bootstrap 95% CI", fontsize=9)
     ax.legend(frameon=False)
     fig.tight_layout(); fig.savefig(out_png, dpi=200); plt.close(fig)
 
 
 def _profile_suffix(comp: dict) -> str:
+    if comp.get("matching") == "pooled":
+        return "by_elevation"
     return ("per_direction" if len(comp.get("shared_elevations", [])) > IRREGULAR_N_EL
             else "azimuth_profile")
 
 
 def _fig_profile(df_a, df_b, comp: dict, out_png: Path, pred: pd.DataFrame | None = None) -> None:
-    if _profile_suffix(comp) == "per_direction":
+    suffix = _profile_suffix(comp)
+    if suffix == "by_elevation":
+        _fig_by_elevation(df_a, df_b, comp, out_png)
+    elif suffix == "per_direction":
         _fig_per_direction(df_a, df_b, comp, out_png)
     else:
         _fig_azimuth_profile(df_a, df_b, comp, out_png, pred=pred)
+
+
+def _fig_by_elevation(df_a, df_b, comp: dict, out_png: Path) -> None:
+    """Unmatched layouts (outer mono vs VBAP180): one panel per sound, each direction's median
+    miss against its true elevation, A and B overlaid. Same elevations on both sides, different
+    azimuths."""
+    a = _cells(_usable(df_a)); b = _cells(_usable(df_b))
+    labs = list(comp["per_stimulus"].keys())
+    n = len(labs); ncol = min(4, n); nrow = int(np.ceil(n / ncol))
+    fig, axes = plt.subplots(nrow, ncol, figsize=(3.6 * ncol, 3.0 * nrow), squeeze=False,
+                             sharey=True)
+    for ax, lab in zip(axes.ravel(), labs):
+        for df, col, name in ((a, ORANGE, comp["a"]), (b, BLUE, comp["b"])):
+            m = (df[df["stim_label"] == lab].groupby(["cell_az", "cell_el"])["miss_corrected"]
+                 .median().reset_index())
+            ax.scatter(m["cell_el"], m["miss_corrected"], s=16, color=col, alpha=0.8,
+                       label=name, edgecolors="none")
+        ax.set_title(lab, fontsize=9)
+        ax.set_xlabel("true elevation (deg)", fontsize=8)
+        ax.tick_params(labelsize=7)
+    for ax in axes.ravel()[n:]:
+        ax.axis("off")
+    for ax in axes[:, 0]:
+        ax.set_ylabel("median corrected miss (deg)", fontsize=8)
+    axes[0][0].legend(fontsize=7, frameon=False)
+    fig.suptitle(f"{comp['a']} vs {comp['b']}: miss per direction by elevation "
+                 "(directions not matched)", fontsize=10)
+    fig.tight_layout(); fig.savefig(out_png, dpi=200); plt.close(fig)
 
 
 def _fig_per_direction(df_a, df_b, comp: dict, out_png: Path) -> None:
@@ -264,7 +347,7 @@ def run_comparison(registry: dict, spec: dict, force: bool = False) -> dict | No
 
     df_a, _ = load_condition_results(_results_dir(registry, la))
     df_b, _ = load_condition_results(_results_dir(registry, lb))
-    comp = compare_pair(df_a, df_b, la, lb)
+    comp = compare_pair(df_a, df_b, la, lb, match=spec.get("match", "cells"))
     if "error" in comp:
         print(f"  [skip] comparison {name!r}: {comp['error']}")
         return None
@@ -286,7 +369,9 @@ def run_comparison(registry: dict, spec: dict, force: bool = False) -> dict | No
     _fig_profile(df_a, df_b, comp, f2, pred=pred); figs.append(str(f2))
     comp["figures"] = figs
     out_json.write_text(json.dumps(comp, indent=2), encoding="utf-8")
-    print(f"  [ok] {name}: {comp['n_shared_cells']} matched cells; wrote {out_json}")
+    how = ("pooled, directions not matched" if comp.get("matching") == "pooled"
+           else f"{comp['n_shared_cells']} matched cells")
+    print(f"  [ok] {name}: {how}; wrote {out_json}")
     return comp
 
 

@@ -35,6 +35,7 @@ MAX_RELIABLE_HZ = 5000.0
 # Logged truth vs SourcePositionXYZ: trials whose two directions differ by more than this are
 # scored against both, so the summary shows which one the measured directions follow.
 TRUTH_XYZ_DISAGREE_DEG = 2.0
+TRUTH_SOURCES = ("logged", "logged_rot180", "xyz")
 
 
 def is_broadband(stim_type: str) -> bool:
@@ -214,11 +215,19 @@ def run(force: bool = False, figures: bool = True, data_root: Path = DATA_ROOT,
         alignment_overrides: dict | None = None,
         accept_alignment: list | None = None,
         truth_from: str = "logged") -> dict:
-    """`truth_from`: 'logged' (default) scores against SourcePositionAzimuth/Elevation; 'xyz'
-    against the direction of SourcePositionXYZ. The two agree everywhere except the outer
-    VBAP180 sessions; `summary['truth_xyz_check']` reports which one the audio follows."""
-    if truth_from not in ("logged", "xyz"):
-        raise ValueError(f"truth_from must be 'logged' or 'xyz', not {truth_from!r}")
+    """`truth_from` -- which direction each trial is scored against:
+      'logged'         SourcePositionAzimuth/Elevation (default; every mono and ring session)
+      'logged_rot180'  the logged direction turned 180 deg about the vertical (azimuth + 180,
+                       same elevation). The outer VBAP180 sessions: their phantoms were rotated
+                       180 deg in Unity so they do not coincide with the outer speakers, but the
+                       logged angles are the unrotated speaker directions.
+      'xyz'            the direction of SourcePositionXYZ. In the VBAP180 logs this equals
+                       'logged_rot180' except for the first position (or first trial), whose
+                       XYZ was logged unrotated.
+    `summary['truth_check']` scores such sessions against all three and flags any position the
+    audio places elsewhere than the chosen truth."""
+    if truth_from not in TRUTH_SOURCES:
+        raise ValueError(f"truth_from must be one of {TRUTH_SOURCES}, not {truth_from!r}")
     data_root = Path(data_root); results_dir = Path(results_dir); figures_dir = Path(figures_dir)
     results_dir.mkdir(parents=True, exist_ok=True); figures_dir.mkdir(parents=True, exist_ok=True)
     folders = discover_sessions(data_root, only=only, exclude=exclude, duplicates=duplicates)
@@ -303,15 +312,22 @@ def run(force: bool = False, figures: bool = True, data_root: Path = DATA_ROOT,
                              "usable SourcePositionXYZ")
         for t in rows:
             t["folder"] = meta["folder"]
-            if (xyz is not None and np.isfinite(xyz["xyz_az"][int(t["trial"])])
-                    and str(t.get("trial_truth_az", "")) != ""):
+            if str(t.get("trial_truth_az", "")) != "":
+                la, le = float(t["trial_truth_az"]), float(t["trial_truth_el"])
+                cands = {"logged": (la, le), "logged_rot180": ((la + 180.0) % 360.0, le)}
                 i = int(t["trial"])
-                t["truth_az_xyz"] = round(float(xyz["xyz_az"][i]), 2)
-                t["truth_el_xyz"] = round(float(xyz["xyz_el"][i]), 2)
-                t["_truth_logged"] = (float(t["trial_truth_az"]), float(t["trial_truth_el"]))
-                if truth_from == "xyz":
-                    t["trial_truth_az"], t["trial_truth_el"] = t["truth_az_xyz"], t["truth_el_xyz"]
-                    t["trial_truth_r"] = round(float(xyz["xyz_r"][i]), 3)
+                if xyz is not None and np.isfinite(xyz["xyz_az"][i]):
+                    t["truth_az_xyz"] = round(float(xyz["xyz_az"][i]), 2)
+                    t["truth_el_xyz"] = round(float(xyz["xyz_el"][i]), 2)
+                    cands["xyz"] = (t["truth_az_xyz"], t["truth_el_xyz"])
+                elif truth_from == "xyz":
+                    raise SystemExit(f"{meta['folder']} trial {i}: no SourcePositionXYZ")
+                t["_truth_cands"] = cands
+                if truth_from != "logged":
+                    az_t, el_t = cands[truth_from]
+                    t["trial_truth_az"], t["trial_truth_el"] = round(az_t, 2), round(el_t, 2)
+                    if truth_from == "xyz":
+                        t["trial_truth_r"] = round(float(xyz["xyz_r"][i]), 3)
             if str(t.get("trial_truth_az", "")) != "":
                 t["truth_az"] = float(t["trial_truth_az"])
                 t["truth_el"] = float(t["trial_truth_el"])
@@ -423,8 +439,9 @@ def run(force: bool = False, figures: bool = True, data_root: Path = DATA_ROOT,
         if "truth_az_xyz" in t:
             t["miss_corrected_xyz"] = round(float(calibrate.miss_deg(
                 az_c, el_c, t["truth_az_xyz"], t["truth_el_xyz"])), 2)
-            t["_miss_corrected_logged"] = round(float(calibrate.miss_deg(
-                az_c, el_c, *t["_truth_logged"])), 2)
+        if "_truth_cands" in t:
+            t["_cand_miss"] = {k: float(calibrate.miss_deg(az_c, el_c, *v))
+                               for k, v in t["_truth_cands"].items()}
 
     _prune_stale_artifacts({m["tag"] for m in metas}, results_dir, figures_dir)
     _write_master_csv(results_dir / "all_trials.csv", combined)
@@ -452,12 +469,14 @@ def run(force: bool = False, figures: bool = True, data_root: Path = DATA_ROOT,
         summary["calibration_note"] = ("mount fit and applied per rig/session; global "
                                         "mount in 'mounting' is diagnostic only")
     summary["truth_from"] = truth_from
-    summary["truth_xyz_check"] = truth_xyz_check(combined)
-    for f, c in summary["truth_xyz_check"].items():
-        print(f"  [TRUTH CHECK] {f}: {c['n_trials_disagree']} trial(s) where SourcePositionXYZ and "
-              f"the logged angles differ by ~{c['median_disagreement_deg']} deg. Median corrected "
-              f"miss vs logged angles {c['median_miss_vs_logged']} deg, vs XYZ "
-              f"{c['median_miss_vs_xyz']} deg -> {c['verdict']}")
+    summary["truth_check"] = truth_check(combined, truth_from)
+    for f, c in summary["truth_check"].items():
+        print(f"  [TRUTH CHECK] {f}: scored against '{truth_from}'. Median corrected miss by "
+              f"candidate truth: {c['median_miss_by_truth']} -> {c['verdict']}")
+        for pf in c["positions_flagged"]:
+            print(f"      position {pf['position']}: the audio fits '{pf['best']}' "
+                  f"({pf['miss_by_truth'][pf['best']]} deg) better than '{truth_from}' "
+                  f"({pf['miss_by_truth'][truth_from]} deg)")
     if external_calibration is not None:
         summary["mount_consistency_check"] = mount_consistency_check(cal, bb_positions)
         mc = summary["mount_consistency_check"]
@@ -504,43 +523,64 @@ def run(force: bool = False, figures: bool = True, data_root: Path = DATA_ROOT,
     return summary
 
 
-def truth_xyz_check(combined: list[dict]) -> dict:
-    """Per session: where SourcePositionXYZ and SourcePositionAzimuth/Elevation point in
-    different directions, which one do the measured (mount-corrected) directions agree with?
+def truth_check(combined: list[dict], truth_from: str = "logged") -> dict:
+    """Which logged direction do the measured (mount-corrected) directions actually follow?
 
-    Only sessions with disagreeing trials are listed (in the rings data: the outer VBAP180
-    sessions, whose XYZ is rotated 180 deg about the vertical for every position but the
-    first). Uses reliable trials only."""
+    Listed: every session whose SourcePositionXYZ disagrees with its logged angles, plus every
+    session when the run is not scored against the plain logged angles. For each, the median
+    corrected miss against each candidate truth ('logged', 'logged_rot180', 'xyz'), the best
+    candidate, and the positions where some other candidate beats the chosen truth by more
+    than 10 deg (e.g. a VBAP180 position that was not actually rotated). Reliable trials only."""
     out = {}
     by_folder: dict[str, list] = {}
     for r in combined:
-        if "truth_az_xyz" in r:
+        if "_cand_miss" in r:
             by_folder.setdefault(r["folder"], []).append(r)
     for folder, rows in by_folder.items():
-        sep = calibrate.miss_deg([r["_truth_logged"][0] for r in rows],
-                                 [r["_truth_logged"][1] for r in rows],
-                                 [float(r["truth_az_xyz"]) for r in rows],
-                                 [float(r["truth_el_xyz"]) for r in rows])
-        dis = [r for r, s in zip(rows, sep) if s > TRUTH_XYZ_DISAGREE_DEG]
-        if not dis:
+        xyz_rows = [r for r in rows if "xyz" in r["_truth_cands"]]
+        disagree = 0
+        if xyz_rows:
+            sep = calibrate.miss_deg([r["_truth_cands"]["logged"][0] for r in xyz_rows],
+                                     [r["_truth_cands"]["logged"][1] for r in xyz_rows],
+                                     [r["_truth_cands"]["xyz"][0] for r in xyz_rows],
+                                     [r["_truth_cands"]["xyz"][1] for r in xyz_rows])
+            disagree = int(np.sum(sep > TRUTH_XYZ_DISAGREE_DEG))
+        if not disagree and truth_from == "logged":
             continue
-        rel = [r for r in dis if r["reliable"]]
-        m_log = round(float(np.median([r["_miss_corrected_logged"] for r in rel])), 1) if rel else None
-        m_xyz = round(float(np.median([float(r["miss_corrected_xyz"]) for r in rel])), 1) if rel else None
-        if m_log is None:
+        rel = [r for r in rows if r["reliable"]]
+        cands = [k for k in TRUTH_SOURCES if rel and all(k in r["_cand_miss"] for r in rel)]
+        med = {k: round(float(np.median([r["_cand_miss"][k] for r in rel])), 1) for k in cands}
+        flagged = []
+        per_pos: dict[str, list] = {}
+        for r in rel:
+            per_pos.setdefault(r["position"], []).append(r)
+        for pos, prs in sorted(per_pos.items()):
+            pm = {k: round(float(np.median([r["_cand_miss"][k] for r in prs])), 1) for k in cands}
+            if truth_from in pm:
+                best = min(pm, key=pm.get)
+                if best != truth_from and pm[truth_from] - pm[best] > 10.0:
+                    flagged.append({"position": pos.split("|", 1)[-1], "best": best,
+                                    "miss_by_truth": pm, "n": len(prs)})
+        if not med:
             verdict = "no reliable trials to decide"
-        elif m_log <= m_xyz:
-            verdict = ("the audio follows the LOGGED angles" if m_xyz - m_log > 10 else
-                       "inconclusive (both truths fit about equally)")
         else:
-            verdict = ("the audio follows SourcePositionXYZ -- set \"truth_from\": \"xyz\" for this "
-                       "condition" if m_log - m_xyz > 10 else
-                       "inconclusive (both truths fit about equally)")
-        out[folder] = {"n_trials": len(rows), "n_trials_disagree": len(dis),
-                       "n_reliable_disagree": len(rel),
-                       "median_disagreement_deg": round(float(np.median(sep[sep > TRUTH_XYZ_DISAGREE_DEG])), 1),
-                       "median_miss_vs_logged": m_log, "median_miss_vs_xyz": m_xyz,
-                       "verdict": verdict}
+            best = min(med, key=med.get)
+            if best == truth_from or med[truth_from] - med[best] <= 10.0:
+                verdict = (f"OK: the audio follows '{truth_from}'" if not flagged else
+                           f"the audio follows '{truth_from}' except {len(flagged)} position(s)")
+                if (flagged and truth_from != "xyz" and "xyz" in med
+                        and med["xyz"] <= med[truth_from]
+                        and all(f["miss_by_truth"].get("xyz", 1e9) <= f["miss_by_truth"][f["best"]] + 2.0
+                                for f in flagged)):
+                    verdict += ("; SourcePositionXYZ fits those too -- consider \"truth_from\": "
+                                "\"xyz\" for this condition")
+            else:
+                verdict = (f"the audio follows '{best}', not '{truth_from}': set "
+                           f"\"truth_from\": \"{best}\" for this condition")
+        out[folder] = {"truth_from": truth_from, "n_trials": len(rows),
+                       "n_trials_xyz_disagrees_with_logged": disagree,
+                       "median_miss_by_truth": med, "verdict": verdict,
+                       "positions_flagged": flagged}
     return out
 
 

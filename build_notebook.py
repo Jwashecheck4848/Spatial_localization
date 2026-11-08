@@ -37,12 +37,12 @@ first-order Ambisonic active intensity) for each recorded session. Conditions
 | group | conditions | sessions pooled | positions |
 |---|---|---|---|
 | **inner** (rings) | `pn_ring_*`, `fphon_ring_*`, `newstim_ring_*` | the el −20, 0 and +20 sessions of each sound | 12 az × 3 el |
-| **outer** | `pn_outer_*`, `fphon_outer_*`, `newstim_outer_*` | one outer session per sound (`*_outer_mono` / `*VBAP180`) | 24 outer-speaker directions |
+| **outer** | `pn_outer_*`, `fphon_outer_*`, `newstim_outer_*` | one outer session per sound (`*_outer_mono` / `*VBAP180`) | 24 outer speakers (mono); 24 phantoms rotated 180° in azimuth (VBAP180) |
 
 `pn` = pink noise, `fphon` = female phonemes, `newstim` = 250/1000/4000 Hz tones, phone ringing
 and applause (each reported separately). Inner and outer are never pooled. One Zylia mount is
-fitted on the physical ring pink noise (`pn_ring_mono`) and applied to every other condition, so
-VBAP error is rendering error.
+fitted on the mono ring pink noise (`pn_ring_mono`) and applied unchanged to every other
+condition and sound, so VBAP error is rendering error.
 
 Stimulus identity comes from the clip log and `stimuli.json`, never from audio inference.
 Everything is cached — **Run All** again after an interruption, or flip `FORCE` to recompute
@@ -225,20 +225,24 @@ for name, s in summaries.items():
 """)
 code(r"""
 # Truth source + mount checks.
-# truth_xyz_check: sessions whose SourcePositionXYZ points elsewhere than the logged
-#   azimuth/elevation (the outer VBAP180 sessions: XYZ rotated 180 deg for all but the first
-#   position). The verdict says which one the measured directions follow. If it says XYZ, add
-#   "truth_from": "xyz" to that condition in conditions.json and Run All (no DOA recompute).
+# truth_check: the outer VBAP180 phantoms were rotated 180 deg in azimuth in Unity, but the
+#   logged azimuth is the unrotated speaker direction, so those conditions are scored against
+#   'logged_rot180' (azimuth + 180, same elevation). SourcePositionXYZ agrees except for the first
+#   position (first trial for phonemes), logged unrotated. Each VBAP180 session is scored
+#   against all three candidates; the verdict should read "OK: the audio follows
+#   'logged_rot180'", and any position the audio places elsewhere is listed (e.g. if the first
+#   position really played unrotated).
 # mount_consistency_check: a mount fitted on the condition's own broadband positions vs the one
-#   applied (from pn_ring_mono). For PHYSICAL conditions a few degrees or less = the Zylia did not
-#   move between recording days; for VBAP it also absorbs rendering rotation (upper bound).
+#   applied (from pn_ring_mono). For the PHYSICAL outer conditions it should be within a few
+#   degrees (the Zylia was not touched); for VBAP it also absorbs rendering rotation.
 rows = []
 for name, s in summaries.items():
-    for sess, t in (s.get("truth_xyz_check") or {}).items():
-        rows.append({"condition": name, "session": sess, "n_trials_disagree": t["n_trials_disagree"],
-                     "miss_vs_logged": t["median_miss_vs_logged"], "miss_vs_xyz": t["median_miss_vs_xyz"],
-                     "verdict": t["verdict"]})
-display(pd.DataFrame(rows) if rows else Markdown("**No session has XYZ/angle disagreements.**"))
+    for sess, t in (s.get("truth_check") or {}).items():
+        rows.append({"condition": name, "session": sess, "scored_against": t["truth_from"],
+                     **{f"miss_vs_{k}": v for k, v in t["median_miss_by_truth"].items()},
+                     "verdict": t["verdict"],
+                     "positions_flagged": [f"{p['position']} -> {p['best']}" for p in t["positions_flagged"]]})
+display(pd.DataFrame(rows) if rows else Markdown("**No session needed a truth check.**"))
 mc = pd.DataFrame([{"condition": n, "render": RENDER[n], **(s.get("mount_consistency_check") or {})}
                    for n, s in summaries.items() if s.get("mount_consistency_check")])
 if len(mc):
@@ -371,8 +375,9 @@ md(r"""
 
 Matched (azimuth, elevation) cells only; per-stimulus deltas carry bootstrap 95% CIs.
 One VBAP-vs-mono comparison per sound batch (pink noise, phonemes, the five 200 ms sounds) and
-group (`inner_*` = rings pooled, `outer_*` = outer speakers); delta = VBAP − mono, so positive
-means virtualization hurts. Written to `Objective_localization_rings_output\results\comparisons`.
+group (`inner_*` = rings pooled, matched directions; `outer_*` = outer speakers vs the VBAP180
+phantoms, pooled because the phantoms sit 180° away in azimuth); delta = VBAP − mono, so
+positive means virtualization hurts. Written to `Objective_localization_rings_output\results\comparisons`.
 """)
 code(r"""
 comparisons = cc.run_all(registry, force=FORCE)
@@ -395,24 +400,32 @@ for name in summaries:
 md(r"""
 ## 6. All sounds — physical (mono) vs VBAP, inner rings and outer speakers separately
 
-`compare_all_sounds.py`: one matched-direction comparison per group, broken down by sound
-(pink noise, phonemes, 250/1000/4000 Hz tones, phone ringing, applause). **inner** pools the
-three rings; **outer** is the 24 outer speakers (mono) vs VBAP180 at the same 24 directions.
-Positive delta = VBAP localizes worse than the physical speaker in the same direction. For the
-outer group the second figure plots every direction's VBAP miss against its mono miss.
+`compare_all_sounds.py`: one comparison per group, broken down by sound (pink noise, phonemes,
+250/1000/4000 Hz tones, phone ringing, applause). Positive delta = VBAP localizes worse.
+
+* **inner** pools the three rings and compares mono and VBAP at the same 36 directions.
+* **outer** compares the 24 outer speakers (mono) with the 24 VBAP180 phantoms, which sit 180°
+  away in azimuth at the same elevations. No direction is shared, so each side is pooled over
+  its own directions; the second figure shows each direction's miss against its elevation.
 """)
 code(r"""
 import compare_all_sounds as cas
 def _flat(comp):
+    pooled = comp.get("matching") == "pooled"
     return pd.DataFrame([{"sound": lab, "mono_median_deg": v["mono"]["median"],
                           "vbap_median_deg": v["vbap"]["median"],
                           "delta_vbap_minus_mono": v["delta"]["delta"], "delta_ci95": v["delta"]["ci95"],
                           "significant": v["delta"]["significant"], "n_mono": v["mono"]["n"],
-                          "n_vbap": v["vbap"]["n"], "matched_directions": v["n_matched_cells"]}
+                          "n_vbap": v["vbap"]["n"],
+                          ("directions_mono/vbap" if pooled else "matched_directions"):
+                              (f"{v['n_directions_mono']}/{v['n_directions_vbap']}" if pooled
+                               else v["n_matched_cells"])}
                          for lab, v in comp["per_stimulus"].items()]).set_index("sound")
 
 for group, comp in cas.main().items():
-    display(Markdown(f"### {group}: mono vs VBAP ({comp['n_shared_cells']} matched directions)"))
+    how = ("pooled over all directions (not direction-matched)" if comp.get("matching") == "pooled"
+           else f"{comp['n_shared_cells']} matched directions")
+    display(Markdown(f"### {group}: mono vs VBAP ({how})"))
     display(_flat(comp))
     for fig in comp.get("figures", []):
         if Path(fig).exists():

@@ -4,8 +4,12 @@ Rings branch (Objective_localization_rings). Each sound batch lives in its own c
 (pn_*, fphon_*, newstim_*), so this script concatenates their per-trial results into one "mono"
 and one "vbap" table per group and reuses compare_conditions.py's matched-cell statistics:
 
-  inner  = the three rings (el -20, 0, +20) pooled: *_ring_mono vs *_ring_vbap
-  outer  = the 24 outer speakers: *_outer_mono vs *_outer_vbap (VBAP180)
+  inner  = the three rings (el -20, 0, +20) pooled: *_ring_mono vs *_ring_vbap, on matched
+           directions (the VBAP phantoms sit at the ring positions)
+  outer  = the 24 outer speakers (*_outer_mono) vs the VBAP180 phantoms (*_outer_vbap). The
+           phantoms were rotated 180 deg in azimuth in Unity so that VBAP does not simply play
+           the speaker at the target, so no direction is shared: each side is pooled over all
+           of its own directions (same elevations, different azimuths).
 
 The two groups are never pooled. Each comparison covers every sound (pink noise, phonemes,
 250/1000/4000 Hz tones, phone ringing, applause), broken down per sound.
@@ -36,6 +40,7 @@ GROUPS = {
     "outer": (["pn_outer_mono", "fphon_outer_mono", "newstim_outer_mono"],
               ["pn_outer_vbap", "fphon_outer_vbap", "newstim_outer_vbap"]),
 }
+MATCH = {"inner": "cells", "outer": "pooled"}
 
 
 def name_of(group: str) -> str:
@@ -69,7 +74,7 @@ def run_group(registry: dict, group: str) -> dict | None:
     # a = VBAP, b = mono, so delta = VBAP - mono (positive = VBAP localizes worse), the same
     # orientation as the registry comparisons. (On newdata-fix this call had mono first, so its
     # all-sounds delta was mono - VBAP although the notebook text said VBAP - mono.)
-    comp = compare_pair(df_vbap, df_mono, "vbap", "mono")
+    comp = compare_pair(df_vbap, df_mono, "vbap", "mono", match=MATCH[group])
     if "error" in comp:
         print(f"  [skip] {name}: {comp['error']}")
         return None
@@ -88,8 +93,9 @@ def run_group(registry: dict, group: str) -> dict | None:
                            "vbap_conditions": vbap_names}
     out_json = out_dir / "comparison.json"
     out_json.write_text(json.dumps(comp, indent=2), encoding="utf-8")
-    print(f"[ok] {name}: {comp['n_shared_cells']} matched directions; "
-          f"sounds = {list(comp['per_stimulus'].keys())}")
+    how = ("pooled, directions not matched" if comp.get("matching") == "pooled"
+           else f"{comp['n_shared_cells']} matched directions")
+    print(f"[ok] {name}: {how}; sounds = {list(comp['per_stimulus'].keys())}")
     print(f"wrote {out_json}")
     return comp
 

@@ -3,10 +3,12 @@
 Builds sessions named and logged like the real Objective_localization_rings data:
 
   * pink_noise_{minus20,0,plus20}_mono / _VBAP   -- 12 azimuths per ring, one ring per session
-  * pink_noise_outer_mono / pink_noise_outer_VBAP180, applause_outer_*  -- the 24 real outer
-    speaker directions (signed azimuths, 2-3 m). The VBAP180 logs carry SourcePositionXYZ
-    rotated 180 deg for every position but the first, exactly as on Teba; the audio is rendered
-    at the LOGGED direction.
+  * pink_noise_outer_mono / pink_noise_outer_VBAP180, applause_outer_*, female_phonemes_outer_*
+    -- the 24 real outer speaker directions (signed azimuths, 2-3 m). As on Teba, the VBAP180
+    logs give the UNROTATED speaker direction as SourcePositionAzimuth and an XYZ rotated 180 deg
+    for every position but the first. The VBAP180 audio is rendered rotated 180 deg in azimuth
+    (how the phantoms were set up in Unity) -- except, in the phoneme session, the first
+    position, which is played unrotated so the per-position truth flag gets exercised.
   * female_phonemes_outer_mono whose CSV is named pink_noise_outer_mono___... (as on Teba)
 
 renders each trial as a rigid-sphere plane wave on the ZM-1's 19 capsules, then runs the real
@@ -15,9 +17,10 @@ and compare_all_sounds, and checks:
 
   * every session lands in the right condition, phonemes recognised despite the CSV name
   * one mount from the three pink-noise rings (identity + reflection), small misses everywhere
-  * the truth check says the audio follows the logged angles, not XYZ
+  * the outer VBAP conditions are scored against the rotated direction (logged_rot180), the
+    truth check confirms it and flags the one unrotated phoneme position
   * the outer mount-consistency check finds no mount change
-  * inner and outer comparisons stay separate (36 vs 24 matched directions)
+  * inner comparisons are matched (36 directions); outer ones pooled (no shared direction)
 
     python tests/test_rings_end_to_end.py        (~3-6 min, writes to a temp folder)
 """
@@ -65,7 +68,10 @@ def _xyz(az_cw, el, r_cm, rot180=False):
 
 
 def make_session(root: Path, folder: str, positions, seed: int, *, vbap=False, xyz180=False,
-                 clip="01_pink_noise.wav", phonemes=False, csv_name=None, render_err_deg=0.0):
+                 clip="01_pink_noise.wav", phonemes=False, csv_name=None, render_err_deg=0.0,
+                 render_rot180=None):
+    """render_rot180: None, 'all', or 'except_first' (positions whose AUDIO is played 180 deg
+    away in azimuth from the logged direction)."""
     rng = np.random.default_rng(seed)
     d = root / folder
     d.mkdir(parents=True)
@@ -92,7 +98,9 @@ def make_session(root: Path, folder: str, positions, seed: int, *, vbap=False, x
     rows = []
     for i, (p, cn, dur) in enumerate(trials):
         az_cw, el, r_cm = positions[p]
-        src = geometry.azel_to_unit(-az_cw, el)   # identity mount, Zylia azimuth is CCW
+        rot_audio = render_rot180 == "all" or (render_rot180 == "except_first" and p > 0)
+        az_play = az_cw + 180.0 if rot_audio else az_cw
+        src = geometry.azel_to_unit(-az_play, el)  # identity mount, Zylia azimuth is CCW
         if vbap and render_err_deg:
             w = perturb[p]; th = np.linalg.norm(w); kx = w / th
             src = (src * np.cos(th) + np.cross(kx, src) * np.sin(th)
@@ -125,14 +133,15 @@ def build_data(data: Path):
                      vbap=True, render_err_deg=4.0); seed += 1
     make_session(data, "pink_noise_outer_mono___2026__11_06__14_21_07", OUTER, 201)
     make_session(data, "pink_noise_outer_VBAP180___2026__11_06__15_26_29", OUTER, 202,
-                 vbap=True, xyz180=True, render_err_deg=4.0)
+                 vbap=True, xyz180=True, render_err_deg=4.0, render_rot180="all")
     make_session(data, "female_phonemes_outer_mono___2026__11_06__14_45_53", OUTER, 203,
                  phonemes=True, csv_name="pink_noise_outer_mono___2026__11_06__14_45_53___.csv")
     make_session(data, "female_phonemes_outer_VBAP180___2026__11_06__15_04_48", OUTER, 204,
-                 vbap=True, xyz180=True, phonemes=True, render_err_deg=4.0)
+                 vbap=True, xyz180=True, phonemes=True, render_err_deg=4.0,
+                 render_rot180="except_first")
     make_session(data, "applause_outer_mono___2026__11_06__13_43_20", OUTER, 205, clip="applause_200ms.wav")
     make_session(data, "applause_outer_VBAP180___2026__11_08__14_20_09", OUTER, 206, vbap=True,
-                 xyz180=True, clip="applause_200ms.wav", render_err_deg=4.0)
+                 xyz180=True, clip="applause_200ms.wav", render_err_deg=4.0, render_rot180="all")
 
 
 def temp_registry(tmp: Path, data: Path) -> Path:
@@ -195,14 +204,22 @@ def main():
                 print(f"  {n:20s} {lab:10s} median miss {v['median']} deg (n={v['n']})")
                 assert v["median"] < 8.0, (n, lab, v)          # 4 deg synthetic render error
 
-        # truth source check: XYZ rotated 180 deg in the VBAP180 logs, audio at the logged angles
+        # truth: VBAP180 scored against the logged direction + 180 deg
         for n in ("pn_outer_vbap", "fphon_outer_vbap", "newstim_outer_vbap"):
-            tc = S[n]["truth_xyz_check"]
+            assert S[n]["truth_from"] == "logged_rot180"
+            tc = S[n]["truth_check"]
             assert len(tc) == 1, (n, tc)
             t = next(iter(tc.values()))
             print(f"  truth check {n}: {t}")
-            assert t["n_trials_disagree"] == 23 * REPS and "LOGGED" in t["verdict"], t
-        assert not S["pn_outer_mono"]["truth_xyz_check"] and not S["pn_ring_vbap"]["truth_xyz_check"]
+            assert t["n_trials_xyz_disagrees_with_logged"] == 23 * REPS, t
+            if n == "fphon_outer_vbap":        # first position played unrotated -> flagged
+                assert len(t["positions_flagged"]) == 1 and t["positions_flagged"][0]["best"] in ("logged", "xyz"), t
+                assert "except 1 position" in t["verdict"] and "consider" in t["verdict"], t
+            else:
+                assert min(t["median_miss_by_truth"], key=t["median_miss_by_truth"].get) == "logged_rot180", t
+                assert not t["positions_flagged"] and t["verdict"].startswith("OK"), t
+        for n in ("pn_outer_mono", "pn_ring_mono", "pn_ring_vbap", "fphon_outer_mono"):
+            assert not S[n]["truth_check"], (n, S[n]["truth_check"])
         mc = S["pn_outer_mono"]["mount_consistency_check"]
         print("  outer mount check:", mc)
         assert mc["angle_between_mounts_deg"] < 2.0, mc
@@ -212,10 +229,11 @@ def main():
         assert {"inner_pink_vbap_vs_mono", "outer_pink_vbap_vs_mono", "outer_phonemes_vbap_vs_mono",
                 "outer_newstim_vbap_vs_mono"} <= set(comps), list(comps)
         assert comps["inner_pink_vbap_vs_mono"]["n_shared_cells"] == 36
-        assert comps["outer_pink_vbap_vs_mono"]["n_shared_cells"] == 24
-        assert comps["outer_pink_vbap_vs_mono"]["elevation_banded_20deg"]
+        oc = comps["outer_pink_vbap_vs_mono"]
+        assert oc["matching"] == "pooled" and oc["n_directions"] == {"pn_outer_vbap": 24, "pn_outer_mono": 24}, oc
+        assert oc["elevation_banded_20deg"]
         allc = cas.main(conditions_file=str(cfile))
-        assert allc["inner"]["n_shared_cells"] == 36 and allc["outer"]["n_shared_cells"] == 24
+        assert allc["inner"]["n_shared_cells"] == 36 and allc["outer"]["matching"] == "pooled"
         assert allc["outer"]["delta_orientation"] == "vbap - mono"
         assert allc["outer"]["per_stimulus"]["pink noise"]["delta"]["delta"] > 0   # VBAP worse
         assert set(allc["outer"]["per_stimulus"]) == {"pink noise", "applause", "phonemes"}, allc["outer"]["per_stimulus"].keys()
@@ -223,13 +241,17 @@ def main():
         for f in allc["outer"]["figures"] + allc["inner"]["figures"]:
             assert Path(f).exists() and str(out) in f, f
         assert (out / "figures" / "pn_outer_mono" / "miss_map.png").exists()
-        # truth_from="xyz" (run last: it overwrites pn_outer_vbap's results) scores the VBAP180
-        # session against the rotated XYZ -> huge misses
+        # other truth choices (run last: they overwrite pn_outer_vbap's results; DOAs cached)
         kw = ra.load_condition("pn_outer_vbap", cfile)
-        s_xyz = ra.run(force=False, figures=False, only=kw.pop("only"), exclude=kw.pop("exclude", None),
-                       truth_from="xyz", **kw)
-        assert s_xyz["corrected_miss_by_stimulus"]["pink noise"]["median"] > 90, s_xyz["corrected_miss_by_stimulus"]
-        assert "LOGGED" in next(iter(s_xyz["truth_xyz_check"].values()))["verdict"], s_xyz["truth_xyz_check"]
+        only, excl = kw.pop("only"), kw.pop("exclude", None)
+        kw.pop("truth_from", None)
+        s_log = ra.run(force=False, figures=False, only=only, exclude=excl, truth_from="logged", **kw)
+        assert s_log["corrected_miss_by_stimulus"]["pink noise"]["median"] > 90, s_log["corrected_miss_by_stimulus"]
+        v = next(iter(s_log["truth_check"].values()))["verdict"]
+        assert "set" in v and "logged_rot180" in v, v
+        s_xyz = ra.run(force=False, figures=False, only=only, exclude=excl, truth_from="xyz", **kw)
+        t = next(iter(s_xyz["truth_check"].values()))     # XYZ's unrotated first position is flagged
+        assert [p["best"] for p in t["positions_flagged"]] == ["logged_rot180"], t
 
         print("\nOK: rings + outer conditions behave as intended on synthetic data.")
     finally:

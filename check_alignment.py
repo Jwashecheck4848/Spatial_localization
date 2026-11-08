@@ -57,9 +57,10 @@ def report_current(conditions_file: str = "conditions.json") -> None:
             print(f"{name:22s} {sess[:58]:58s} {q.get('n_on_sound'):>4}/{q.get('n_trials'):<4} "
                   f"{str(q.get('ambiguous'))[0]:>5s} {fix_s:>7s} "
                   f"{str(a.get('suspect'))[0]:>6s}{flag}")
-        for sess, t in (s.get("truth_xyz_check") or {}).items():
-            print(f"{'':22s} truth check {sess[:46]:46s} logged {t['median_miss_vs_logged']} deg "
-                  f"vs XYZ {t['median_miss_vs_xyz']} deg -> {t['verdict']}")
+        for sess, t in (s.get("truth_check") or {}).items():
+            print(f"{'':22s} truth check {sess[:46]:46s} {t['median_miss_by_truth']} -> {t['verdict']}")
+            for pf in t.get("positions_flagged", []):
+                print(f"{'':24s} position {pf['position']}: fits '{pf['best']}' better {pf['miss_by_truth']}")
         mc = s.get("mount_consistency_check") or {}
         if mc.get("angle_between_mounts_deg") is not None:
             print(f"{'':22s} mount check: own-data mount differs from the applied one by "

@@ -1,5 +1,5 @@
 {
-  "_provenance": "Condition registry, branch rings-analysis (2026-11). Data: Objective_localization_rings (rings of speakers at el -20, 0, +20 plus the 24 outer VBAP speakers; 200 ms sounds and female phonemes). INNER = the three rings pooled per sound, mono and VBAP kept apart. OUTER = the outer speakers, mono vs VBAP180, never pooled with the rings. One mount, fit on physical ring pink noise (pn_ring_mono), applied to every other condition. `only` = folder must contain ALL substrings; `exclude` = drop if it contains ANY (both case-sensitive). `group`/`render` label the conditions in the notebook tables. `output_root` also receives the cross-condition comparisons.",
+  "_provenance": "Condition registry, branch rings-analysis (2026-11). Data: Objective_localization_rings (rings of speakers at el -20, 0, +20 plus the 24 outer VBAP speakers; 200 ms sounds and female phonemes). INNER = the three rings pooled per sound, mono and VBAP kept apart. OUTER = the outer speakers (mono) vs the VBAP180 phantoms (rotated 180 deg in azimuth, truth_from logged_rot180), never pooled with the rings; compared pooled over directions since none is shared. One mount, fit on physical ring pink noise (pn_ring_mono), applied to every other condition. `only` = folder must contain ALL substrings; `exclude` = drop if it contains ANY (both case-sensitive). `group`/`render` label the conditions in the notebook tables. `output_root` also receives the cross-condition comparisons.",
   "output_root": "Z:\\JordanWashecheck\\Audio_Localization_Jordan\\Objective_localization_rings_output",
   "conditions": {
     "pn_ring_mono": {
@@ -26,7 +26,7 @@
         "tol_deg": 30.0,
         "per_session": false
       },
-      "_note": "MOUNT SOURCE. Physical ring speakers, pink noise, the three rings pooled (pink_noise_minus20_mono, pink_noise_0_mono, pink_noise_plus20_mono: 36 positions = 12 az x 3 el). One rigid-rotation mount for every condition, inner and outer. tol_deg 30 keeps every position in the fit and the statistics."
+      "_note": "MOUNT SOURCE. Physical (mono) ring speakers, pink noise, the three rings pooled (pink_noise_minus20_mono, pink_noise_0_mono, pink_noise_plus20_mono: 36 positions = 12 az x 3 el). This one rigid-rotation mount is applied unchanged to every other condition and sound, inner and outer (the Zylia was not touched between recording days). tol_deg 30 keeps every position in the fit and the statistics."
     },
     "pn_ring_vbap": {
       "enabled": true,
@@ -162,7 +162,7 @@
         "mode": "external",
         "source": "pn_ring_mono"
       },
-      "_note": "The 24 outer speakers played directly, pink noise. Scored under the ring mount; summary.json 'mount_consistency_check' shows whether a mount fitted on these speakers alone agrees (i.e. whether the Zylia moved between 11/03-04 and 11/06)."
+      "_note": "The 24 outer speakers played directly, pink noise. Scored with the ring mount (not refitted). summary.json 'mount_consistency_check' fits a mount on these speakers alone as an independent confirmation that one mount fits both."
     },
     "pn_outer_vbap": {
       "enabled": true,
@@ -182,7 +182,8 @@
         "mode": "external",
         "source": "pn_ring_mono"
       },
-      "_note": "VBAP180 renders at the 24 outer-speaker positions, pink noise. Truth = the logged SourcePositionAzimuth/Elevation (same as the outer mono sessions). Their SourcePositionXYZ is rotated 180 deg for every position but the first; summary.json 'truth_xyz_check' reports which of the two the audio follows. If it says XYZ, add \"truth_from\": \"xyz\" here (no DOA recompute needed)."
+      "truth_from": "logged_rot180",
+      "_note": "Pink noise. VBAP180: phantoms at the outer-speaker directions ROTATED 180 deg in azimuth in Unity (same elevation), so VBAP does not just play the speaker at the target. The logged SourcePositionAzimuth is the unrotated speaker direction, so truth_from = logged_rot180 (azimuth + 180). SourcePositionXYZ agrees with that except for the first position/trial, logged unrotated; summary.json 'truth_check' scores all three and flags any position the audio places elsewhere. No direction is shared with the outer mono sessions, so the outer comparisons pool all directions (match: pooled)."
     },
     "fphon_outer_mono": {
       "enabled": true,
@@ -221,7 +222,8 @@
         "mode": "external",
         "source": "pn_ring_mono"
       },
-      "_note": "VBAP180 renders at the outer-speaker positions, female phonemes. See pn_outer_vbap about truth."
+      "truth_from": "logged_rot180",
+      "_note": "Female phonemes. VBAP180: phantoms at the outer-speaker directions ROTATED 180 deg in azimuth in Unity (same elevation), so VBAP does not just play the speaker at the target. The logged SourcePositionAzimuth is the unrotated speaker direction, so truth_from = logged_rot180 (azimuth + 180). SourcePositionXYZ agrees with that except for the first position/trial, logged unrotated; summary.json 'truth_check' scores all three and flags any position the audio places elsewhere. No direction is shared with the outer mono sessions, so the outer comparisons pool all directions (match: pooled)."
     },
     "newstim_outer_mono": {
       "enabled": true,
@@ -265,7 +267,8 @@
         "mode": "external",
         "source": "pn_ring_mono"
       },
-      "_note": "VBAP180 renders at the outer-speaker positions: tones (folders 250hz_tone_VBAP180 etc.), phone ringing (phone_ringing_outer_VBAP180), applause (applause_outer_VBAP180). See pn_outer_vbap about truth."
+      "truth_from": "logged_rot180",
+      "_note": "Tones (folders 250hz_tone_VBAP180 etc.), phone ringing, applause. VBAP180: phantoms at the outer-speaker directions ROTATED 180 deg in azimuth in Unity (same elevation), so VBAP does not just play the speaker at the target. The logged SourcePositionAzimuth is the unrotated speaker direction, so truth_from = logged_rot180 (azimuth + 180). SourcePositionXYZ agrees with that except for the first position/trial, logged unrotated; summary.json 'truth_check' scores all three and flags any position the audio places elsewhere. No direction is shared with the outer mono sessions, so the outer comparisons pool all directions (match: pooled)."
     }
   },
   "comparisons": [
@@ -288,17 +291,20 @@
     {
       "name": "outer_pink_vbap_vs_mono",
       "a": "pn_outer_vbap",
-      "b": "pn_outer_mono"
+      "b": "pn_outer_mono",
+      "match": "pooled"
     },
     {
       "name": "outer_phonemes_vbap_vs_mono",
       "a": "fphon_outer_vbap",
-      "b": "fphon_outer_mono"
+      "b": "fphon_outer_mono",
+      "match": "pooled"
     },
     {
       "name": "outer_newstim_vbap_vs_mono",
       "a": "newstim_outer_vbap",
-      "b": "newstim_outer_mono"
+      "b": "newstim_outer_mono",
+      "match": "pooled"
     }
   ]
 }
