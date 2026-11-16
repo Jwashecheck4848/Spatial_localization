@@ -1,6 +1,9 @@
 # Zylia localization analysis — unified multi-condition pipeline
 
-> **Branch `rings-analysis`:** analyses the 2026-11 rings recording (`Objective_localization_rings`).
+> **Branch `rings-analysis-d-drive`:** analyses the 2026-11 rings recording from its local copy,
+> `D:\Audio_Localization_Jordan\Objective_localization_rings`; results go to
+> `D:\Audio_Localization_Jordan\Objective_localization_rings_output`. Check both with
+> `python check_paths.py` before a run.
 > Conditions, changes and what to check: `RINGS_ANALYSIS.md`. Earlier clip-log fix: `NEWDATA_FIX.md`.
 
 Measures how accurately a Zylia ZM-1 (19-mic rigid sphere) detects a sound's direction versus
@@ -19,6 +22,7 @@ truth from the TrialData CSV). Re-taken sessions (`,R`) supersede their original
 
 ```
 pip install -r requirements.txt
+python check_paths.py                              # are data + output folders where conditions.json says?
 python run_analysis.py --condition gt_cave        # one condition (cached)
 python run_analysis.py --condition vbap --only "0-345,0"   # smoke test one session
 python compare_conditions.py                       # all cross-condition comparisons
@@ -86,6 +90,7 @@ writes there.
 zylia_analysis/
   pipeline.ipynb          # canonical notebook (built by build_notebook.py); viz layer only
   run_analysis.py         # orchestrator: CLI, caching, QC, calibration, miss, report
+  check_paths.py          # pre-flight: data/output folders, WAV headers, clip logs
   compare_conditions.py   # matched-cell cross-condition comparisons + bootstrap stats
   optim_predict.py        # optimizer rE predictions over the measured grid
   paper_stats.py          # derived stats quoted in the paper -> results/paper_stats.json

@@ -89,15 +89,27 @@ def audit_old(results_root: Path, data_root: Path) -> None:
               f"{dict(zip(vals.tolist(), cnt.tolist()))}{note}")
 
 
+def _registry_data_root(conditions_file: str = "conditions.json") -> str:
+    """data_root of the first enabled condition (all rings conditions share one data folder),
+    so the data location is set in one place: conditions.json."""
+    reg = json.loads((EXP_DIR / conditions_file).read_text(encoding="utf-8"))
+    for c in reg["conditions"].values():
+        if c.get("enabled", True):
+            return c["data_root"]
+    raise SystemExit(f"No enabled condition in {conditions_file}; pass --data-root")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--audit-old", default=None, help="results folder of an old (first/second pass) run")
-    ap.add_argument("--data-root",
-                    default=r"Z:\JordanWashecheck\Audio_Localization_Jordan\Objective_localization_rings")
+    ap.add_argument("--data-root", default=None,
+                    help="session folders (default: the data_root of the first enabled condition "
+                         "in conditions.json, i.e. D:\\Audio_Localization_Jordan\\Objective_localization_rings)")
     ap.add_argument("--conditions-file", default="conditions.json")
     a = ap.parse_args()
     if a.audit_old:
-        audit_old(Path(a.audit_old), Path(a.data_root))
+        data_root = a.data_root or _registry_data_root(a.conditions_file)
+        audit_old(Path(a.audit_old), Path(data_root))
     else:
         report_current(a.conditions_file)
 

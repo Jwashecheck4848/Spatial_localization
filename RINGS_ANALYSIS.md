@@ -1,12 +1,44 @@
 # Rings recording (2026-11): what this branch analyses and what changed
 
-Branch `rings-analysis`, built on `newdata-fix` (the trial-alignment fix, per-trial windows and
-caches from that branch are unchanged; see `NEWDATA_FIX.md`).
+Branch `rings-analysis-d-drive` = `rings-analysis` with its paths moved to the local copy of the
+data (below). `rings-analysis` is built on `newdata-fix` (the trial-alignment fix, per-trial
+windows and caches from that branch are unchanged; see `NEWDATA_FIX.md`).
 
-Data: `Z:\JordanWashecheck\Audio_Localization_Jordan\Objective_localization_rings`
-Output: `Z:\JordanWashecheck\Audio_Localization_Jordan\Objective_localization_rings_output`
+Data: `D:\Audio_Localization_Jordan\Objective_localization_rings`
+Output: `D:\Audio_Localization_Jordan\Objective_localization_rings_output`
 (per-condition `results\<condition>\` and `figures\<condition>\`, plus `results\comparisons\`
 and `figures\comparisons\`). Nothing is written to the data folder.
+
+### 0. Data location (branch `rings-analysis-d-drive`, 2026-11-15)
+
+The Teba share (`Z:\JordanWashecheck\...`) and the machine that mapped it are no longer
+available. The recording was recovered, malware-scanned and copied to
+`D:\Audio_Localization_Jordan\Objective_localization_rings` on the analysis PC. The copy has all 56
+session folders with the same names as on Teba, each holding one `Take_*.wav` and one clip-log
+CSV (the female_phonemes_outer_mono CSV still carries the pink-noise name; handled as before).
+All 56 land in exactly one condition with the unchanged `only`/`exclude` filters.
+
+What changed on this branch (paths only; no analysis code or parameters changed):
+
+* `conditions.json`: every `data_root`, `results_dir`, `figures_dir` and `output_root` now
+  points under `D:\Audio_Localization_Jordan\`.
+* `check_alignment.py`: `--data-root` defaults to the data root in `conditions.json` instead of
+  a hard-coded Z: path.
+* `check_paths.py` (new): pre-flight check of the data and output folders, the WAV headers
+  (19 ch, 48 kHz, file not truncated) and the clip logs (120/240 trials), in seconds.
+* Notebook / docs text updated to the new location.
+
+There is no `Objective_localization_rings_output` on D: yet, so the first run creates it and
+computes every session from the WAVs (the data is now on a local disk, so it should be faster
+than over the network). `D:\Audio_Localization_Jordan\ObjectiveLocalizationRings` (no
+underscores) holds folders with the same 56 names; the pipeline does not read it. If the data
+moves again, change the `D:\Audio_Localization_Jordan` prefix in `conditions.json` and run
+`python check_paths.py`.
+
+The 24 compiled files in `zyldoa/__pycache__/` were tracked by git, so every run rewrote tracked
+files and blocked `git checkout` / `git pull`. They are untracked on this branch and
+`.gitignore` covers `__pycache__/`. (Coming from a clone of `main` that has already been run,
+discard them first: `git checkout -- zyldoa/__pycache__`.)
 
 ## 1. The recording (read from the 56 clip logs)
 
@@ -156,6 +188,7 @@ mono and VBAP.
 ## 5. How to run
 
 ```
+python check_paths.py                        # ~1 min: data + output folders, WAV headers, clip logs
 python tests/test_align_schedule.py          # ~10 s
 python tests/test_newdata_end_to_end.py      # ~1-2 min
 python tests/test_rings_end_to_end.py        # ~2-4 min
@@ -164,5 +197,6 @@ python check_alignment.py
 jupyter notebook pipeline.ipynb              # Run All: every condition + comparisons
 ```
 
-The first full pass reads 56 WAVs (about 80 GB) from Teba and takes hours; each session is
-cached as it finishes, and an interrupted run resumes where it stopped.
+The first full pass reads 56 WAVs (about 80 GB) from `D:\Audio_Localization_Jordan\Objective_localization_rings`
+and takes hours; each session is cached as it finishes, and an interrupted run resumes where it
+stopped.

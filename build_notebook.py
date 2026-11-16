@@ -25,9 +25,11 @@ def code(text):
 md(r"""
 # CAVE speaker-array validation — unified Zylia pipeline
 
-> **Branch `rings-analysis`** -- analyses `Objective_localization_rings` (2026-11): rings of
+> **Branch `rings-analysis-d-drive`** -- analyses `Objective_localization_rings` (2026-11): rings of
 > speakers at el −20, 0 and +20 (12 azimuths each, 30° apart) and the 24 **outer** speakers that
-> render the VBAP phantoms. Output: `Audio_Localization_Jordan\Objective_localization_rings_output`.
+> render the VBAP phantoms. Data: `D:\Audio_Localization_Jordan\Objective_localization_rings`
+> (local copy); output: `D:\Audio_Localization_Jordan\Objective_localization_rings_output`. Both are
+> set in `conditions.json`; `python check_paths.py` confirms them before a run.
 > What changed from `newdata-fix` and what to check: `RINGS_ANALYSIS.md`.
 
 One notebook, every condition. The **Zylia ZM-1** measures direction-of-arrival (rigid-sphere
@@ -152,8 +154,9 @@ md(r"""
 
 Each condition runs through the same engine into its own `results\<name>\` + `figures\<name>\`
 under `Objective_localization_rings_output`. Externally-calibrated conditions automatically run
-after their mount source (`pn_ring_mono`). The first full pass streams 56 sessions of 1-3 GB off
-Teba (hours); every session is cached as it finishes, and re-runs take minutes.
+after their mount source (`pn_ring_mono`). The first full pass reads 56 sessions of 1-3 GB from
+`D:\Audio_Localization_Jordan\Objective_localization_rings` (hours); every session is cached as it
+finishes, and re-runs take minutes.
 """)
 code(r"""
 def _cal_order(names):
@@ -377,7 +380,7 @@ Matched (azimuth, elevation) cells only; per-stimulus deltas carry bootstrap 95%
 One VBAP-vs-mono comparison per sound batch (pink noise, phonemes, the five 200 ms sounds) and
 group (`inner_*` = rings pooled, matched directions; `outer_*` = outer speakers vs the VBAP180
 phantoms, pooled because the phantoms sit 180° away in azimuth); delta = VBAP − mono, so
-positive means virtualization hurts. Written to `Objective_localization_rings_output\results\comparisons`.
+positive means virtualization hurts. Written to `D:\Audio_Localization_Jordan\Objective_localization_rings_output\results\comparisons`.
 """)
 code(r"""
 comparisons = cc.run_all(registry, force=FORCE)
