@@ -1,0 +1,205 @@
+{
+  "_provenance": "Condition registry, branch rings-post-treatment (2026-12), read by run_post_treatment.py and pipeline_post_treatment.ipynb (conditions.json, for the earlier rings recording, is unchanged). Data: D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment (read only); output: D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output. Recording: rings of 12 speakers (30 deg apart) at el -20, 0, +20, one ring per session. Sounds_<ring>_* sessions play the six 200 ms sounds (pink noise, 250/1000/4000 Hz tones, applause, phone ringing; 10 trials each per speaker, 720 trials, exported as two WAV parts); female_phonemes_<ring>_* sessions play the ten phonemes (120 trials). One mount, fitted on the pink-noise trials of the three mono rings (sounds_ring_mono), applied to every other condition. `only` = folder must contain ALL substrings, `exclude` = dropped if it contains ANY; both ignore case unless \"case_sensitive\": true. \"optional\": true = skipped (not an error) while no folder matches: VBAP and outer sessions had not been recorded when this branch was written, and their folder names are a guess based on the earlier rings recording; check_paths_post_treatment.py lists any folder no condition claims. `truth_overrides` corrects logged positions before scoring, without editing the data (see sounds_ring_mono).",
+  "output_root": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output",
+  "conditions": {
+    "sounds_ring_mono": {
+      "enabled": true,
+      "group": "inner",
+      "render": "real",
+      "data_root": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment",
+      "results_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output\\results\\sounds_ring_mono",
+      "figures_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output\\figures\\sounds_ring_mono",
+      "stim_json": "stimuli.json",
+      "only": ["sounds_", "mono"],
+      "exclude": ["outer"],
+      "calibration": {
+        "mode": "self",
+        "label": "pink noise",
+        "mount_model": "rotation",
+        "tol_deg": 30.0
+      },
+      "truth_overrides": [
+        {
+          "folder": "_minus20_",
+          "if_logged_elevation_deg": 0,
+          "elevation_deg": -20,
+          "distance_m": 1.30,
+          "_note": "The -20 deg ring sessions were recorded with Unity still loading the 0 deg ring's speaker-position CSV, so their clip logs say el 0 deg, 1.40 m (angles and SourcePositionXYZ). The speakers were physically on the -20 deg ring. Trials logged at el 0 in a folder containing '_minus20_' are scored at el -20 deg (1.30 m, the -20 deg ring distance in the earlier rings recording; distance does not change the angular miss). The run checks it against the audio ([OVERRIDE CHECK] / summary.json truth_override_check)."
+        }
+      ],
+      "_note": "MOUNT SOURCE. Sounds_minus20_mono, Sounds_0_mono, Sounds_plus20_mono: all six 200 ms sounds at the 36 ring positions, reported per sound (summary.json corrected_miss_by_stimulus). The rigid-rotation mount is fitted on the PINK NOISE trials only (calibration label), as pn_ring_mono was on the earlier recording; tol_deg 30 keeps every position. The 4000 Hz tone (kr ~3.6) is far above the first-order ~1.1 kHz limit: reported for comparison, not as an accuracy figure. Sounds_0_mono's CSV is named female_phonemes_0_mono___...csv; the sounds come from each row's ClipName, so the name does not matter."
+    },
+    "fphon_ring_mono": {
+      "enabled": true,
+      "group": "inner",
+      "render": "real",
+      "data_root": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment",
+      "results_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output\\results\\fphon_ring_mono",
+      "figures_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output\\figures\\fphon_ring_mono",
+      "stim_json": "stimuli.json",
+      "only": ["phonemes_", "mono"],
+      "exclude": ["outer"],
+      "calibration": {
+        "mode": "external",
+        "source": "sounds_ring_mono"
+      },
+      "truth_overrides": [
+        {
+          "folder": "_minus20_",
+          "if_logged_elevation_deg": 0,
+          "elevation_deg": -20,
+          "distance_m": 1.30,
+          "_note": "Same logging error as the Sounds -20 deg session (see sounds_ring_mono)."
+        }
+      ],
+      "_note": "female_phonemes_minus20_mono, female_phonemes_0_mono, Female_phonemes_plus20_mono (capital F: filters ignore case). Physical ring speakers, three rings pooled, scored with the mount from sounds_ring_mono."
+    },
+    "sounds_ring_vbap": {
+      "enabled": true,
+      "optional": true,
+      "group": "inner",
+      "render": "vbap",
+      "data_root": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment",
+      "results_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output\\results\\sounds_ring_vbap",
+      "figures_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output\\figures\\sounds_ring_vbap",
+      "stim_json": "stimuli.json",
+      "only": ["sounds_", "vbap"],
+      "exclude": ["outer", "vbap180"],
+      "calibration": {
+        "mode": "external",
+        "source": "sounds_ring_mono"
+      },
+      "truth_overrides": [
+        {
+          "folder": "_minus20_",
+          "if_logged_elevation_deg": 0,
+          "elevation_deg": -20,
+          "distance_m": 1.30,
+          "_note": "Only acts if a -20 deg VBAP session is logged at el 0 like the mono ones; a correctly logged session is left alone. Remove it if the phantoms really were placed at el 0."
+        }
+      ],
+      "_note": "OPTIONAL (not recorded yet): VBAP phantoms at the ring positions, expected as Sounds_<ring>_VBAP___<timestamp>. Physical mount from sounds_ring_mono, so any error is rendering error."
+    },
+    "fphon_ring_vbap": {
+      "enabled": true,
+      "optional": true,
+      "group": "inner",
+      "render": "vbap",
+      "data_root": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment",
+      "results_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output\\results\\fphon_ring_vbap",
+      "figures_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output\\figures\\fphon_ring_vbap",
+      "stim_json": "stimuli.json",
+      "only": ["phonemes_", "vbap"],
+      "exclude": ["outer", "vbap180"],
+      "calibration": {
+        "mode": "external",
+        "source": "sounds_ring_mono"
+      },
+      "truth_overrides": [
+        {
+          "folder": "_minus20_",
+          "if_logged_elevation_deg": 0,
+          "elevation_deg": -20,
+          "distance_m": 1.30,
+          "_note": "See sounds_ring_vbap."
+        }
+      ],
+      "_note": "OPTIONAL (not recorded yet): VBAP female phonemes at the ring positions, expected as female_phonemes_<ring>_VBAP___<timestamp>."
+    },
+    "sounds_outer_mono": {
+      "enabled": true,
+      "optional": true,
+      "group": "outer",
+      "render": "real",
+      "data_root": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment",
+      "results_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output\\results\\sounds_outer_mono",
+      "figures_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output\\figures\\sounds_outer_mono",
+      "stim_json": "stimuli.json",
+      "only": ["sounds_", "outer", "mono"],
+      "exclude": [],
+      "calibration": {
+        "mode": "external",
+        "source": "sounds_ring_mono"
+      },
+      "_note": "OPTIONAL (not recorded yet): the 24 outer speakers played directly, expected as Sounds_outer_mono___<timestamp>. mount_consistency_check confirms one mount fits rings and outer speakers."
+    },
+    "sounds_outer_vbap": {
+      "enabled": true,
+      "optional": true,
+      "group": "outer",
+      "render": "vbap",
+      "data_root": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment",
+      "results_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output\\results\\sounds_outer_vbap",
+      "figures_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output\\figures\\sounds_outer_vbap",
+      "stim_json": "stimuli.json",
+      "only": ["sounds_", "vbap180"],
+      "exclude": [],
+      "calibration": {
+        "mode": "external",
+        "source": "sounds_ring_mono"
+      },
+      "truth_from": "logged_rot180",
+      "_note": "OPTIONAL (not recorded yet): VBAP180 phantoms (outer-speaker directions rotated 180 deg in azimuth in Unity), expected as Sounds_outer_VBAP180___<timestamp> or Sounds_VBAP180___<timestamp>. Scored against logged azimuth + 180 as on the earlier recording; the [TRUTH CHECK] line says whether the audio agrees."
+    },
+    "fphon_outer_mono": {
+      "enabled": true,
+      "optional": true,
+      "group": "outer",
+      "render": "real",
+      "data_root": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment",
+      "results_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output\\results\\fphon_outer_mono",
+      "figures_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output\\figures\\fphon_outer_mono",
+      "stim_json": "stimuli.json",
+      "only": ["phonemes_", "outer", "mono"],
+      "exclude": [],
+      "calibration": {
+        "mode": "external",
+        "source": "sounds_ring_mono"
+      },
+      "_note": "OPTIONAL (not recorded yet): outer speakers, female phonemes, expected as female_phonemes_outer_mono___<timestamp>."
+    },
+    "fphon_outer_vbap": {
+      "enabled": true,
+      "optional": true,
+      "group": "outer",
+      "render": "vbap",
+      "data_root": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment",
+      "results_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output\\results\\fphon_outer_vbap",
+      "figures_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output\\figures\\fphon_outer_vbap",
+      "stim_json": "stimuli.json",
+      "only": ["phonemes_", "vbap180"],
+      "exclude": [],
+      "calibration": {
+        "mode": "external",
+        "source": "sounds_ring_mono"
+      },
+      "truth_from": "logged_rot180",
+      "_note": "OPTIONAL (not recorded yet): VBAP180 female phonemes, expected as female_phonemes_outer_VBAP180___<timestamp>."
+    }
+  },
+  "comparisons": [
+    {
+      "name": "inner_sounds_vbap_vs_mono",
+      "a": "sounds_ring_vbap",
+      "b": "sounds_ring_mono",
+      "_note": "delta = VBAP - physical on matched (az, el) cells, per sound (positive = virtualization hurts). Skipped until VBAP sessions exist."
+    },
+    {
+      "name": "inner_phonemes_vbap_vs_mono",
+      "a": "fphon_ring_vbap",
+      "b": "fphon_ring_mono"
+    },
+    {
+      "name": "outer_sounds_vbap_vs_mono",
+      "a": "sounds_outer_vbap",
+      "b": "sounds_outer_mono",
+      "match": "pooled"
+    },
+    {
+      "name": "outer_phonemes_vbap_vs_mono",
+      "a": "fphon_outer_vbap",
+      "b": "fphon_outer_mono",
+      "match": "pooled"
+    }
+  ]
+}
