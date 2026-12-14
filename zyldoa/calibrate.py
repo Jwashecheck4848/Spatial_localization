@@ -216,6 +216,75 @@ def select_mount_fit(positions: list[dict], mount_model: str = "auto",
     return chosen
 
 
+def enforce_upright(fit: dict, positions: list[dict]) -> dict:
+    """Settle the ELEVATION HANDEDNESS of a rotation mount fitted on ONE elevation (rings
+    post-treatment VBAP run, 2026-12: the mount comes from pink noise on the 0 deg ring only).
+
+    When every position the fit used lies at one elevation, the data cannot tell a mount from
+    its mirror image through the horizontal plane: with el-0 truths, R and diag(1, 1, -1) @ R
+    give the same miss at every position, and the SVD in `fit_mounting_rotation` picks between
+    them arbitrarily. The wrong one turns every elevation upside down (+20 scored as -20, a
+    ~40 deg error off the ring). The microphone sits upright and its raw elevations already
+    point the right way (earlier three-ring fits: R[2][2] ~ +1, tilt < 1 deg), so this keeps
+    the solution that maps the Zylia's up axis into the room's upper hemisphere (R[2][2] > 0).
+
+    With positions at two or more elevations the data decide; this then only reports, and warns
+    if the fit turns the microphone upside down. The azimuth handedness (the reflection between
+    the Zylia's counter-clockwise and Unity's clockwise azimuth) is untouched. Offset-model
+    fits are returned unchanged. Adds `fit['elevation_handedness']`; the rest of the fit keeps
+    its keys, so `summarize` and the external conditions read it as before."""
+    cal = fit.get("calibration") or {}
+    if not (cal.get("type") == "rotation" or "R" in cal):
+        fit["elevation_handedness"] = {"rule": "upright", "applied": False,
+                                       "note": "offset-model mount: not a rotation, left as fitted"}
+        return fit
+    R = np.asarray(cal["R"], float)
+    inl = set(fit.get("inlier_ids") or [])
+    use = [p for p in positions if p["id"] in inl] or list(positions)
+    els = sorted({round(float(p["truth_el"]), 1) for p in use})
+    span = _circular_span_deg([p["truth_az"] for p in use]) if use else 0.0
+    single = len(els) <= 1
+    zz = float(R[2, 2])
+    rec = {"rule": "upright", "single_elevation": bool(single), "elevations_deg": els,
+           "azimuth_span_deg": round(span, 1), "up_axis_z_before": round(zz, 4)}
+    warn = [w for w in fit.get("warnings", []) if not w.startswith("rotation fit on a single elevation")]
+    if single:
+        warn.append(f"mount fitted on one elevation (el {els[0]:g} deg, azimuths spanning "
+                    f"{span:.0f} deg): a full ring fixes the tilt, but not whether elevation is "
+                    "mirrored; settled by the upright rule (the Zylia's up axis points up)")
+        if span < 180.0:
+            warn.append(f"the positions span only {span:.0f} deg of azimuth: the tilt about "
+                        "the axis through them is weakly constrained")
+    if zz < 0 and single:
+        R = np.diag([1.0, 1.0, -1.0]) @ R
+        M = _azel_to_unit([p["meas_az"] for p in positions], [p["meas_el"] for p in positions])
+        T = _azel_to_unit([p["truth_az"] for p in positions], [p["truth_el"] for p in positions])
+        resid = np.degrees(np.arccos(np.clip(np.sum((M @ R.T) * T, axis=1), -1.0, 1.0)))
+        fit["residual_deg"] = {p["id"]: round(float(r), 2) for p, r in zip(positions, resid)}
+        fit["calibration"] = {**cal, "R": R.tolist(), "det": float(np.sign(np.linalg.det(R)))}
+        rec.update(applied=True, flipped=True,
+                   note="the SVD had returned the mirror image (microphone upside down); "
+                        "replaced by diag(1, 1, -1) @ R, which fits these positions equally well")
+    elif zz < 0:
+        rec.update(applied=False, flipped=False,
+                   note="positions at several elevations put the microphone upside down; left "
+                        "as fitted (the data decide), but check the speaker positions")
+        warn.append("the fitted mount turns the Zylia upside down (its up axis points down) "
+                    "although several elevations constrain it: check the logged elevations")
+    else:
+        rec.update(applied=single, flipped=False,
+                   note="the fit already keeps the Zylia upright" if single else
+                        "several elevations: handedness taken from the data (upright)")
+    R_final = np.asarray(fit["calibration"]["R"], float)
+    rec["up_axis_z"] = round(float(R_final[2, 2]), 4)
+    warn = [w for w in warn if not w.startswith("mount transform is a reflection")]
+    if np.linalg.det(R_final) < 0:
+        warn.insert(0, "mount transform is a reflection (azimuth handedness flipped)")
+    fit["warnings"] = warn
+    fit["elevation_handedness"] = rec
+    return fit
+
+
 def fit_by_group(positions: list[dict], group_of: dict) -> dict:
     """Mount-stability diagnostic: fit the offset model separately per group (e.g. recording
     day) and report the spread of implied offsets. Large spread (>~2 deg) suggests the mic was

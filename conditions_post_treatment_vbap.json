@@ -1,0 +1,96 @@
+{
+  "_provenance": "Condition registry, branch rings-post-treatment-vbap (2026-12), read by run_post_treatment.py (--conditions-file conditions_post_treatment_vbap.json) and pipeline_post_treatment_vbap.ipynb. conditions_post_treatment.json (the Dec 3 mono run) is unchanged. Data: D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_VBAP (read only); output: D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_VBAP_output. Recording (Dec 12-13): VBAP phantoms at the three ring layouts (12 azimuths 30 deg apart at el -20, 0, +20, one ring per session); Sounds_<ring>_VBAP sessions play the six 200 ms sounds (720 trials, two WAV parts), female_phonemes_<ring>_VBAP sessions the ten phonemes (120 trials). No mono rings were recorded, so the mount comes from pink_noise_monomount_0: pink noise from the 12 physical speakers of the 0 deg ring (10 trials each). A rotation fitted on one elevation fixes the tilt but not whether elevation is mirrored, so the mount source sets \"elevation_handedness\": \"upright\" (see VBAP_ANALYSIS.md). The two ref_* conditions are the Dec 3 mono results, READ ONLY for the VBAP-vs-mono comparisons: they are disabled, so this registry never runs them or writes into their folder. `only` = folder must contain ALL substrings, `exclude` = dropped if it contains ANY; both ignore case.",
+  "output_root": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_VBAP_output",
+  "conditions": {
+    "pn_mount_mono": {
+      "enabled": true,
+      "group": "inner",
+      "render": "real",
+      "data_root": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_VBAP",
+      "results_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_VBAP_output\\results\\pn_mount_mono",
+      "figures_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_VBAP_output\\figures\\pn_mount_mono",
+      "stim_json": "stimuli.json",
+      "only": ["pink_noise_monomount"],
+      "exclude": [],
+      "calibration": {
+        "mode": "self",
+        "label": "pink noise",
+        "mount_model": "rotation",
+        "tol_deg": 30.0,
+        "elevation_handedness": "upright"
+      },
+      "_note": "MOUNT SOURCE. pink_noise_monomount_0 (Dec 12, 17:06, before the VBAP sessions): 01_pink_noise.wav from the 12 physical speakers of the 0 deg ring (channels 25-36, az 0-330, el 0, 1.40 m), 10 trials each, 120 trials, one WAV. One rigid rotation is fitted on the 12 positions. A full ring fixes the yaw and the tilt (on the Dec 3 data an el-0-only fit lands 1.4 deg from the 36-position fit), but a mirror image through the horizontal plane fits the el-0 positions exactly as well and would flip every elevation. elevation_handedness 'upright' keeps the solution with the Zylia's up axis pointing up (calibrate.enforce_upright). tol_deg 30 keeps all 12 positions. The el-0 ring reads ~8 deg low on physical speakers (RINGS_ANALYSIS.md 4.5); a rotation cannot absorb a ring-wide elevation offset, so it stays in this condition's residual and does not tilt the mount."
+    },
+    "sounds_ring_vbap": {
+      "enabled": true,
+      "group": "inner",
+      "render": "vbap",
+      "data_root": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_VBAP",
+      "results_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_VBAP_output\\results\\sounds_ring_vbap",
+      "figures_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_VBAP_output\\figures\\sounds_ring_vbap",
+      "stim_json": "stimuli.json",
+      "only": ["sounds_", "vbap"],
+      "exclude": ["outer", "vbap180"],
+      "calibration": {
+        "mode": "external",
+        "source": "pn_mount_mono"
+      },
+      "_note": "Sounds_0_VBAP (Dec 12), Sounds_minus20_VBAP, Sounds_plus20_VBAP (Dec 13): VBAP (Vbp_Dualband) phantoms at the 36 ring directions, all six 200 ms sounds, reported per sound. Each session is two WAV parts (checked at the join). The -20 ring is logged correctly this time (el -20, 1.30 m, angles and SourcePositionXYZ agree), so no truth override. Mount from pn_mount_mono; mount_consistency_check fits a rotation on these 36 phantom directions as a cross-check (it also absorbs any systematic rendering rotation, so it is an upper bound)."
+    },
+    "fphon_ring_vbap": {
+      "enabled": true,
+      "group": "inner",
+      "render": "vbap",
+      "data_root": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_VBAP",
+      "results_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_VBAP_output\\results\\fphon_ring_vbap",
+      "figures_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_VBAP_output\\figures\\fphon_ring_vbap",
+      "stim_json": "stimuli.json",
+      "only": ["phonemes_", "vbap"],
+      "exclude": ["outer", "vbap180"],
+      "calibration": {
+        "mode": "external",
+        "source": "pn_mount_mono"
+      },
+      "_note": "female_phonemes_minus20_VBAP, female_phonemes_0_VBAP, female_phonemes_plus20_VBAP (Dec 13): VBAP phantoms, the ten phonemes, 120 trials each, one WAV. Mount from pn_mount_mono."
+    },
+    "ref_sounds_ring_mono": {
+      "enabled": false,
+      "reference_only": true,
+      "group": "inner",
+      "render": "real",
+      "data_root": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment",
+      "results_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output\\results\\sounds_ring_mono",
+      "figures_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output\\figures\\sounds_ring_mono",
+      "_note": "REFERENCE, READ ONLY: the Dec 3 mono rings (sounds_ring_mono of branch rings-post-treatment, its own 36-position pink-noise mount). Only its all_trials.csv / summary.json are read, by the comparisons below. Disabled so this registry never runs it: running it from here would overwrite the Dec 3 output folder. To recompute it, use branch rings-post-treatment / conditions_post_treatment.json."
+    },
+    "ref_fphon_ring_mono": {
+      "enabled": false,
+      "reference_only": true,
+      "group": "inner",
+      "render": "real",
+      "data_root": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment",
+      "results_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output\\results\\fphon_ring_mono",
+      "figures_dir": "D:\\Audio_Localization_Jordan\\Objective_localization_rings_post_treatment_output\\figures\\fphon_ring_mono",
+      "_note": "REFERENCE, READ ONLY: the Dec 3 mono phoneme rings (fphon_ring_mono of branch rings-post-treatment). See ref_sounds_ring_mono."
+    }
+  },
+  "comparisons": [
+    {
+      "name": "inner_sounds_vbap_vs_mono",
+      "a": "sounds_ring_vbap",
+      "b": "ref_sounds_ring_mono",
+      "_note": "delta = VBAP (Dec 12-13) - physical ring speakers (Dec 3) on the 36 matched (az, el) cells, per sound (positive = VBAP localizes worse). Different days and separately fitted mounts: read with mono_el0_pink_dec12_vs_dec03."
+    },
+    {
+      "name": "inner_phonemes_vbap_vs_mono",
+      "a": "fphon_ring_vbap",
+      "b": "ref_fphon_ring_mono"
+    },
+    {
+      "name": "mono_el0_pink_dec12_vs_dec03",
+      "a": "pn_mount_mono",
+      "b": "ref_sounds_ring_mono",
+      "_note": "Same-setup check: pink noise from the physical 0 deg ring on Dec 12 (the mount session) vs Dec 3, on the 12 shared el-0 cells. A delta near 0 says the two days measure alike, so the VBAP-vs-mono deltas are not a day effect. The Dec 12 side is scored with a mount fitted on itself (in-sample), so it reads slightly better."
+    }
+  ]
+}

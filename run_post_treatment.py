@@ -23,6 +23,11 @@ mount-corrected miss, truth / mount / label-shift checks -- for data recorded di
 Nothing in the existing scripts is changed; this file and conditions_post_treatment.json are
 new. The notebook pipeline_post_treatment.ipynb drives `run_all`.
 
+Branch rings-post-treatment-vbap adds one optional calibration key, "elevation_handedness":
+"upright", used by conditions_post_treatment_vbap.json (mount fitted on the 0 deg ring only;
+see VBAP_ANALYSIS.md). Without it -- as in conditions_post_treatment.json -- nothing changes.
+Run another registry with --conditions-file.
+
 Usage:
   python run_post_treatment.py                          # every enabled condition, mount source first
   python run_post_treatment.py --condition sounds_ring_mono --no-figures
@@ -143,9 +148,14 @@ def run(force: bool = False, figures: bool = True, *, data_root: Path, results_d
         mount_model: str = "auto", tol_deg: float = 15.0, only=None, exclude=None,
         duplicates: str = "latest", case_sensitive: bool = False,
         alignment_overrides: dict | None = None, accept_alignment: list | None = None,
-        truth_from: str = "logged", truth_overrides: list[dict] | None = None) -> dict:
+        truth_from: str = "logged", truth_overrides: list[dict] | None = None,
+        elevation_handedness: str | None = None) -> dict:
     """One condition, end to end. Mirrors run_analysis.run (see the module docstring for what
-    differs); `truth_from` works as there ('logged', 'logged_rot180' or 'xyz')."""
+    differs); `truth_from` works as there ('logged', 'logged_rot180' or 'xyz').
+
+    `elevation_handedness="upright"` (calibration key of the same name; added for the VBAP run,
+    whose mount is fitted on the 0 deg ring only): a self-fitted rotation mount keeps the Zylia's
+    up axis pointing up (`calibrate.enforce_upright`). None (default) = fitted exactly as before."""
     if truth_from not in ra.TRUTH_SOURCES:
         raise ValueError(f"truth_from must be one of {ra.TRUTH_SOURCES}, not {truth_from!r}")
     data_root, results_dir, figures_dir = Path(data_root), Path(results_dir), Path(figures_dir)
@@ -270,6 +280,13 @@ def run(force: bool = False, figures: bool = True, *, data_root: Path, results_d
                          "and quality messages above)")
     fit = (ra._external_fit(external_calibration, positions) if external_calibration is not None
            else calibrate.select_mount_fit(positions, mount_model, tol_deg=tol_deg))
+    if elevation_handedness == "upright" and external_calibration is None:
+        fit = calibrate.enforce_upright(fit, positions)
+        eh = fit["elevation_handedness"]
+        print(f"  [mount] elevation handedness (upright rule): {eh.get('note', '')}; "
+              f"Zylia up axis -> room z {eh.get('up_axis_z')}")
+    elif elevation_handedness not in (None, "upright"):
+        raise ValueError(f"elevation_handedness must be 'upright' or None, not {elevation_handedness!r}")
     inlier_ids = set(fit["inlier_ids"])
     cal = fit["calibration"]
     mount_by_day = calibrate.fit_by_group(positions, day_of) if len(set(day_of.values())) > 1 else None
@@ -296,6 +313,8 @@ def run(force: bool = False, figures: bool = True, *, data_root: Path, results_d
     _write_master_csv(results_dir / "all_trials.csv", combined)
     summary = ra.summarize(combined, fit, canonical, mount_by_day=mount_by_day)
     summary["truth_from"] = truth_from
+    if fit.get("elevation_handedness"):
+        summary["mount_elevation_handedness"] = fit["elevation_handedness"]
     summary["truth_check"] = ra.truth_check(combined, truth_from)
     summary["truth_overrides_applied"] = overrides_applied
     for f, c in summary["truth_check"].items():
@@ -452,6 +471,8 @@ def load_condition(name: str, conditions_file: Path | str = CONDITIONS_FILE) -> 
         kw["stim_classification"] = json.loads(_resolve(c["stim_json"]).read_text(encoding="utf-8"))
     cal = c.get("calibration", {})
     kw["mount_model"] = cal.get("mount_model", "auto")
+    if cal.get("elevation_handedness"):
+        kw["elevation_handedness"] = cal["elevation_handedness"]
     if "tol_deg" in cal:
         kw["tol_deg"] = float(cal["tol_deg"])
     if cal.get("mode") == "external":
